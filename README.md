@@ -21,7 +21,7 @@ Manage notes, tasks, projects, deliverables, and calendar — all in one place, 
 - **Main menu (☰)** — Settings (windows, layout, theme, text size), keyboard shortcuts help, and
   Version (running version, checks GitHub Releases for a newer one)
 - **Themes** — Light (`terminal.json`), dark (`dark.json`) or automatic (follows the Windows app mode),
-  defined as JSON in `src/horizon/themes/`; applied at next start
+  defined as JSON in `src/horizon/themes/`; changing it offers to restart Horizon to apply it
 - **Keyboard shortcuts** — `Ctrl+1`…`Ctrl+7` views, `Ctrl+Shift+F` search, `Ctrl+Shift+N` / `Ctrl+Shift+T`
   new note / task, `Ctrl+Shift+P` / `A` / `W` toggle projects / calendar / notes-tasks,
   `Ctrl+Alt+=` / `-` / `0` text size, `Ctrl+,` settings, `F1` all shortcuts (see `src/horizon/shortcuts.py`)
