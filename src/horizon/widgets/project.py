@@ -5,6 +5,7 @@ from PySide6.QtGui import (
     QColor,
     QDrag,
     QFont,
+    QFontMetrics,
     QIcon,
     QKeyEvent,
     QKeySequence,
@@ -18,6 +19,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QBoxLayout,
     QButtonGroup,
     QCheckBox,
     QColorDialog,
@@ -28,6 +30,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListView,
     QListWidget,
     QListWidgetItem,
     QMenu,
@@ -58,14 +61,14 @@ from horizon.document import URL_SCHEMES, DocumentRepository, extract_document_l
 from horizon.folder import Folder, FolderRepository
 from horizon.note import NoteRepository
 from horizon.project import ProjectRepository
-from horizon.task import TASK_STATE_GLYPHS, SubtaskRepository, TaskBucket, TaskPriority, TaskRepository, TaskState
+from horizon.task import TASK_MIME, TASK_STATE_GLYPHS, SubtaskRepository, TaskBucket, TaskPriority, TaskRepository, TaskState
 from horizon.widgets.deliverables import ProjectDeliverablesPanel
 from horizon.widgets.task_filters import TaskFilterBar, TaskFilterModel
 from PySide6.QtCore import QEvent
 from PySide6.QtGui import QTextCursor
 
 
-_KANBAN_MIME        = "application/x-horizon-task-id"
+_KANBAN_MIME        = TASK_MIME
 _PROJECT_MIME       = "application/x-horizon-project-id"
 _PRIORITY_ROLE      = Qt.ItemDataRole.UserRole + 1
 _PROJECT_ROLE       = Qt.ItemDataRole.UserRole + 2
@@ -120,13 +123,9 @@ def _arrow_icon(direction: str) -> QIcon:
 _BRACKET_LEN        = 18   # longueur des équerres d'angle du cadre
 _BRACKET_WIDTH      = 2
 _BOARD_FRAME_MARGIN = 12   # marge intérieure du cadre à équerres
-_BOARD_FRAME_BG     = "#fbfcfd"          # fond du panneau TASKS
 _BOARD_ACCENT_BLUE  = "rgb(10, 92, 255)" # `// TASKS` + libellés de colonnes actives
 
-# ── Panneau Notes (maquette) ─────────────────────────────────────────────────
-_NOTES_PANEL_BG     = "#eef2f8"
-_NOTES_FOLDER_TEXT  = "#0f1729"
-_NOTES_NOTE_TEXT    = "#56627a"
+# Fonds du panneau TASKS et du panneau Notes : champs board_frame_bg, notes_* du thème.
 
 # Libellés des colonnes Kanban (affichage uniquement — l'enum reste inchangé)
 _BUCKET_LABELS = {
@@ -183,7 +182,7 @@ class BoardFrame(QWidget):
     def paintEvent(self, event) -> None:
         t = _theme.current()
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(_BOARD_FRAME_BG))
+        painter.fillRect(self.rect(), QColor(_theme.current().board_frame_bg))
         pen = QPen(QColor(t.list_selected_accent), _BRACKET_WIDTH)
         pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
         painter.setPen(pen)
@@ -212,7 +211,7 @@ class _ColumnHeader(QWidget):
         super().__init__(parent)
         t = _theme.current()
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"background-color: {_BOARD_FRAME_BG};")
+        self.setStyleSheet(f"background-color: {_theme.current().board_frame_bg};")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(2, 0, 2, 0)
         layout.setSpacing(6)
@@ -233,7 +232,7 @@ class _ColumnHeader(QWidget):
         badge_font.setBold(True)
         self._badge.setFont(badge_font)
         self._badge.setStyleSheet(
-            f"color: {t.tile_project_label}; background-color: {_BOARD_FRAME_BG};"
+            f"color: {t.tile_project_label}; background-color: {_theme.current().board_frame_bg};"
             f" border-radius: 3px; padding: 1px 6px;"
         )
 
@@ -340,6 +339,14 @@ class ProjectListDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index) -> QSize:
         size = super().sizeHint(option, index)
         size.setHeight(size.height() + 14)
+        # Largeur utile seulement en barre horizontale (en haut ou en bas) ; la liste
+        # verticale l'ignore et étire les cartes sur toute sa largeur.
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        bold = QFont(option.font)
+        bold.setBold(True)
+        text_w = QFontMetrics(bold).horizontalAdvance(text)
+        size.setWidth(min(text_w, 260) + _PROJECT_ACCENT_WIDTH + _PROJECT_ACCENT_TEXT_GAP
+                      + 2 * _PROJECT_ITEM_MARGIN_X + 14)
         return size
 
 
@@ -514,7 +521,8 @@ class CommandBar(QWidget):
         t = _theme.current()
 
         self._search_edit = _SearchLineEdit()
-        self._search_edit.setPlaceholderText("Rechercher…")
+        self._search_edit.setPlaceholderText("Rechercher… (Ctrl+Maj+F)")
+        self._search_edit.setToolTip("Recherche dans les projets, les notes et les tâches")
         self._search_edit.setMinimumWidth(200)
         self._search_edit.setMaximumWidth(250)
         self._search_edit.setStyleSheet(
@@ -572,6 +580,11 @@ class CommandBar(QWidget):
         if btn is not None:
             btn.setChecked(True)
 
+    def focus_search(self) -> None:
+        """Raccourci clavier de recherche globale : place le curseur dans le champ."""
+        self._search_edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self._search_edit.selectAll()
+
     def _on_search_return(self) -> None:
         query = self._search_edit.text().strip()
         if query:
@@ -595,6 +608,7 @@ class _ProjectListView(QListWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._drop_row: int | None = None
+        self._horizontal = False
         self._press_pos = QPoint()
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
@@ -602,10 +616,24 @@ class _ProjectListView(QListWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
 
-    def _row_at(self, y: int) -> int:
-        """Rang d'insertion pour une ordonnée donnée (0 .. count())."""
+    def set_horizontal(self, horizontal: bool) -> None:
+        """Cartes côte à côte (barre en haut ou en bas) ou empilées (barre latérale)."""
+        self._horizontal = horizontal
+        self.setFlow(QListView.Flow.LeftToRight if horizontal else QListView.Flow.TopToBottom)
+        self.setWrapping(False)
+        self.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded if horizontal else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff if horizontal else Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.doItemsLayout()
+
+    def _row_at(self, pos: QPoint) -> int:
+        """Rang d'insertion pour une position donnée (0 .. count())."""
         for i in range(self.count()):
-            if y < self.visualItemRect(self.item(i)).center().y():
+            center = self.visualItemRect(self.item(i)).center()
+            if (pos.x() < center.x()) if self._horizontal else (pos.y() < center.y()):
                 return i
         return self.count()
 
@@ -654,7 +682,7 @@ class _ProjectListView(QListWidget):
             return
         super().dragMoveEvent(event)          # conserve le défilement automatique
         event.acceptProposedAction()
-        row = self._row_at(event.position().toPoint().y())
+        row = self._row_at(event.position().toPoint())
         if row != self._drop_row:
             self._drop_row = row
             self.viewport().update()
@@ -671,7 +699,7 @@ class _ProjectListView(QListWidget):
         project_id = int(event.mimeData().data(_PROJECT_MIME).data().decode())
         event.acceptProposedAction()
 
-        drop_row = self._row_at(event.position().toPoint().y())
+        drop_row = self._row_at(event.position().toPoint())
         for i in range(self.count()):
             if self.item(i).data(Qt.ItemDataRole.UserRole) == project_id:
                 if i == drop_row or i == drop_row - 1:
@@ -696,6 +724,9 @@ class _ProjectListView(QListWidget):
         super().paintEvent(event)
         if self._drop_row is None:
             return
+        if self._horizontal:
+            self._paint_vertical_drop_indicator()
+            return
 
         if self.count() == 0:
             y = _PROJECT_ITEM_MARGIN_Y
@@ -716,6 +747,30 @@ class _ProjectListView(QListWidget):
         cap_y = y - _DROP_CAP_HEIGHT // 2
         painter.fillRect(QRect(x0, cap_y, _DROP_CAP_WIDTH, _DROP_CAP_HEIGHT), color)
         painter.fillRect(QRect(x1 - _DROP_CAP_WIDTH, cap_y, _DROP_CAP_WIDTH, _DROP_CAP_HEIGHT), color)
+        painter.end()
+
+
+    def _paint_vertical_drop_indicator(self) -> None:
+        """Indicateur de dépôt de la barre horizontale : trait vertical entre deux cartes."""
+        if self.count() == 0:
+            x = _PROJECT_ITEM_MARGIN_X
+        elif self._drop_row < self.count():
+            x = self.visualItemRect(self.item(self._drop_row)).left()
+        else:
+            x = self.visualItemRect(self.item(self.count() - 1)).right()
+
+        viewport = self.viewport()
+        half = _DROP_LINE_HEIGHT // 2
+        x = max(half, min(x, viewport.width() - _DROP_LINE_HEIGHT + half))
+        y0 = _PROJECT_ITEM_MARGIN_Y
+        y1 = viewport.height() - _PROJECT_ITEM_MARGIN_Y
+
+        color = QColor(_theme.current().list_selected_accent)
+        painter = QPainter(viewport)
+        painter.fillRect(QRect(x - half, y0, _DROP_LINE_HEIGHT, y1 - y0), color)
+        cap_x = x - _DROP_CAP_HEIGHT // 2
+        painter.fillRect(QRect(cap_x, y0, _DROP_CAP_HEIGHT, _DROP_CAP_WIDTH), color)
+        painter.fillRect(QRect(cap_x, y1 - _DROP_CAP_WIDTH, _DROP_CAP_HEIGHT, _DROP_CAP_WIDTH), color)
         painter.end()
 
 
@@ -748,19 +803,34 @@ class ProjectListWidget(QWidget):
         )
         self._new_btn.clicked.connect(self._on_new_project)
 
-        bottom_layout = QHBoxLayout()
-        bottom_layout.setContentsMargins(4, 2, 4, 2)
-        bottom_layout.addWidget(self._show_archived_cb)
-        bottom_layout.addStretch()
-        bottom_layout.addWidget(self._new_btn)
+        self._bottom_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._bottom_layout.setContentsMargins(4, 2, 4, 2)
+        self._bottom_layout.addWidget(self._show_archived_cb)
+        self._bottom_layout.addStretch()
+        self._bottom_layout.addWidget(self._new_btn)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addWidget(self._list, stretch=1)      # fills all available vertical space
-        layout.addLayout(bottom_layout)              # archived checkbox + new project button
+        self._layout = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(0)
+        self._layout.addWidget(self._list, stretch=1)      # fills all available space
+        self._layout.addLayout(self._bottom_layout)        # archived checkbox + new project button
 
         self._load_projects()
+
+    def set_horizontal(self, horizontal: bool) -> None:
+        """Barre de projets en haut / en bas (True) ou latérale (False)."""
+        self._list.set_horizontal(horizontal)
+        if horizontal:
+            # Cartes à gauche, contrôles empilés à droite.
+            self._layout.setDirection(QBoxLayout.Direction.LeftToRight)
+            self._bottom_layout.setDirection(QBoxLayout.Direction.TopToBottom)
+            self.setMinimumWidth(0)
+            self.setMinimumHeight(56)
+        else:
+            self._layout.setDirection(QBoxLayout.Direction.TopToBottom)
+            self._bottom_layout.setDirection(QBoxLayout.Direction.LeftToRight)
+            self.setMinimumHeight(0)
+            self.setMinimumWidth(200)
 
     def _load_projects(self) -> None:
         self._list.clear()
@@ -1129,12 +1199,12 @@ class KanbanBoardWidget(QWidget):
             self._headers[bucket].set_count(count)
             if count == 0:
                 column.setStyleSheet(
-                    f"QListWidget {{ background-color: {_BOARD_FRAME_BG};"
+                    f"QListWidget {{ background-color: {_theme.current().board_frame_bg};"
                     f" border: 1px dashed {t.border}; }}"
                 )
             else:
                 column.setStyleSheet(
-                    f"QListWidget {{ background-color: {_BOARD_FRAME_BG};"
+                    f"QListWidget {{ background-color: {_theme.current().board_frame_bg};"
                     f" border: none; }}"
                 )
 
@@ -1246,13 +1316,17 @@ class HomeWidget(QWidget):
         return [(p.name, p.id) for p in self._project_repo.list_all(archived_only=False)]
 
     def _on_new_task(self) -> None:
+        self.create_task()
+
+    def create_task(self, project_id: int | None = None) -> None:
+        """Dialogue de nouvelle tâche ; `project_id` présélectionne le projet."""
         projects = self._project_repo.list_all(archived_only=False)
         if not projects:
             AlertDialog.warn("New Task", "Create a project first: a task always belongs to a project.", self)
             return
         # Un filtre limité à un seul projet désigne le projet le plus probable.
         filtered = self._task_filter_model.project_ids
-        current_id = filtered[0] if len(filtered) == 1 else None
+        current_id = project_id if project_id is not None else (filtered[0] if len(filtered) == 1 else None)
         dialog = NewTaskDialog(projects=projects, current_project_id=current_id, parent=self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
@@ -1771,7 +1845,7 @@ class ProjectDetailWidget(QWidget):
         # ── Right panel: Notes / Deliverables / Documents ─────────────────
         # Notes content
         notes_content = QWidget()
-        notes_content.setStyleSheet(f"background-color: {_NOTES_PANEL_BG};")
+        notes_content.setStyleSheet(f"background-color: {_theme.current().notes_panel_bg};")
         notes_content_layout = QVBoxLayout(notes_content)
         notes_content_layout.setContentsMargins(8, 8, 8, 8)
         notes_content_layout.setSpacing(8)
@@ -1810,7 +1884,7 @@ class ProjectDetailWidget(QWidget):
         self._note_tree.setHeaderHidden(True)
         self._note_tree.setFrameShape(QFrame.Shape.NoFrame)
         self._note_tree.setStyleSheet(
-            f"QTreeWidget {{ background-color: {_NOTES_PANEL_BG}; border: none; }}"
+            f"QTreeWidget {{ background-color: {_theme.current().notes_panel_bg}; border: none; }}"
         )
         self._note_tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._note_tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -2136,7 +2210,7 @@ class ProjectDetailWidget(QWidget):
                 folder_item = QTreeWidgetItem(parent_item)
             folder_item.setText(0, folder.name)
             folder_item.setIcon(0, _folder_icon())
-            folder_item.setForeground(0, QBrush(QColor(_NOTES_FOLDER_TEXT)))
+            folder_item.setForeground(0, QBrush(QColor(_theme.current().notes_folder_text)))
             folder_item.setData(0, _NOTE_NODE_DATA_ROLE, folder.id)
             folder_item.setData(0, _NOTE_NODE_TYPE_ROLE, _NOTE_NODE_TYPE_FOLDER)
             if self._prefs is not None and self._current_project_id is not None:
@@ -2163,7 +2237,7 @@ class ProjectDetailWidget(QWidget):
         else:
             item = QTreeWidgetItem(parent)
         item.setText(0, note.title)
-        item.setForeground(0, QBrush(QColor(_NOTES_NOTE_TEXT)))
+        item.setForeground(0, QBrush(QColor(_theme.current().notes_note_text)))
         item.setData(0, _NOTE_NODE_DATA_ROLE, note.id)
         item.setData(0, _NOTE_NODE_TYPE_ROLE, _NOTE_NODE_TYPE_NOTE)
         item.setData(0, _NOTE_NODE_FOLDER_ROLE, note.folder_id)
@@ -2177,7 +2251,7 @@ class ProjectDetailWidget(QWidget):
         item.setText(0, document.name)
         item.setIcon(0, _document_icon())
         item.setToolTip(0, document.url)
-        item.setForeground(0, QBrush(QColor(_NOTES_NOTE_TEXT)))
+        item.setForeground(0, QBrush(QColor(_theme.current().notes_note_text)))
         item.setData(0, _NOTE_NODE_DATA_ROLE, document.id)
         item.setData(0, _NOTE_NODE_TYPE_ROLE, _NOTE_NODE_TYPE_DOCUMENT)
         item.setData(0, _NOTE_NODE_FOLDER_ROLE, document.folder_id)

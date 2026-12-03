@@ -101,10 +101,16 @@ class Theme:
     # translucide (hex 8 chiffres), sinon elle masque complètement la sélection.
     editor_selection_bg: str        = field(default="#b3d0ff")
     editor_active_line_bg: str      = field(default="#2f6fed12")
+    # ── Board, panneau Notes et barre de commandes (maquette) ──────────────
+    board_frame_bg: str             = field(default="#fbfcfd")
+    notes_panel_bg: str             = field(default="#eef2f8")
+    notes_folder_text: str          = field(default="#0f1729")
+    notes_note_text: str            = field(default="#56627a")
+    command_bar_bg: str             = field(default="#dde5f1")
     # ── Clair / sombre ─────────────────────────────────────────────────────
     # Pilote le choix des feuilles highlight.js et du thème mermaid dans les
-    # pages web. À ne pas déduire de `name` : le seul thème livré s'appelle
-    # "terminal" tout en étant une palette claire.
+    # pages web. À ne pas déduire de `name` : le thème clair s'appelle
+    # "terminal" ; le sombre, "dark".
     is_dark: bool                   = field(default=False)
 
 
@@ -113,15 +119,45 @@ _THEME_DIR = Path(__file__).parent / "themes"
 _FIELD_NAMES = {f.name for f in fields(Theme)}
 
 
-def load() -> Theme:
-    path = _THEME_DIR / "terminal.json"
+# Fichier de palette par variante ; « light » garde le nom historique du thème clair.
+_THEME_FILES = {"light": "terminal.json", "dark": "dark.json"}
+
+
+def windows_prefers_dark() -> bool:
+    """Réglage « Mode d'application » de Windows ; False hors Windows ou s'il est illisible."""
+    try:
+        import winreg
+    except ImportError:
+        return False
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as key:
+            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+    except OSError:
+        return False
+    return value == 0
+
+
+def resolve_variant(mode: str) -> str:
+    """`light` / `dark` / `auto` (préférence) -> `light` ou `dark` (palette chargée)."""
+    if mode == "auto":
+        return "dark" if windows_prefers_dark() else "light"
+    return mode if mode in _THEME_FILES else "light"
+
+
+def load(variant: str = "light") -> Theme:
+    path = _THEME_DIR / _THEME_FILES.get(variant, _THEME_FILES["light"])
     data = json.loads(path.read_text(encoding="utf-8"))
     return Theme(**{k: v for k, v in data.items() if k in _FIELD_NAMES})
 
 
-def init() -> None:
+def init(mode: str = "light") -> None:
+    """Charge la palette. Les widgets lisent les couleurs à leur construction :
+    changer de thème ne prend donc effet qu'au prochain démarrage."""
     global _current
-    _current = load()
+    _current = load(resolve_variant(mode))
 
 
 def current() -> Theme:
@@ -261,7 +297,7 @@ QStackedWidget {{
 
 /* ── Barre de commandes (sous la barre de titre) ───────────────────── */
 QWidget[command_bar="true"] {{
-    background-color: #dde5f1;
+    background-color: {t.command_bar_bg};
     border-bottom: 1px solid {t.border};
 }}
 
@@ -513,6 +549,7 @@ QWidget[titlebar="true"] {{
     border-bottom: 1px solid {t.titlebar_border};
 }}
 
+QPushButton[title_btn="menu"],
 QPushButton[title_btn="min"],
 QPushButton[title_btn="max"],
 QPushButton[title_btn="close"] {{
@@ -527,6 +564,7 @@ QPushButton[title_btn="close"] {{
     max-height: 36px;
     padding: 0;
 }}
+QPushButton[title_btn="menu"]:hover,
 QPushButton[title_btn="min"]:hover,
 QPushButton[title_btn="max"]:hover {{
     background-color: {_hex_to_rgba(t.titlebar_accent, 25)};
@@ -536,6 +574,7 @@ QPushButton[title_btn="close"]:hover {{
     background-color: {_hex_to_rgba(t.priority_high, 30)};
     color: {t.priority_high};
 }}
+QPushButton[title_btn="menu"]:pressed,
 QPushButton[title_btn="min"]:pressed,
 QPushButton[title_btn="max"]:pressed {{
     background-color: {_hex_to_rgba(t.titlebar_accent, 50)};

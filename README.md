@@ -13,8 +13,17 @@ Manage notes, tasks, projects, deliverables, and calendar — all in one place, 
 - **Deliverables** — Track work outputs with templates and state lifecycle
 - **Tags** — Auto-extracted `#hashtags` from note/task body, searchable globally
 - **Full-text search** — FTS5-powered search across notes, tasks, and projects
-- **Calendar** — Outlook calendar integration (reads meetings via `win32com`), with day-by-day navigation
-- **Themes** — Single built-in theme (`terminal`), defined as JSON in `src/horizon/themes/`
+- **Calendar** — Outlook calendar integration (reads meetings via `win32com`), with day-by-day navigation;
+  drag a task from a board onto the timeline to schedule it (30 min slot, snapped to the quarter hour)
+- **Layout** — Project bar on the left, top or bottom, or hidden; projects, calendar and notes/tasks
+  windows can each be shown or hidden; resizable panels, sizes remembered per bar position
+- **Main menu (☰)** — Settings (windows, layout, theme, text size), keyboard shortcuts help, and
+  Version (running version, checks GitHub Releases for a newer one)
+- **Themes** — Light (`terminal.json`), dark (`dark.json`) or automatic (follows the Windows app mode),
+  defined as JSON in `src/horizon/themes/`; applied at next start
+- **Keyboard shortcuts** — `Ctrl+1`…`Ctrl+7` views, `Ctrl+Shift+F` search, `Ctrl+Shift+N` / `Ctrl+Shift+T`
+  new note / task, `Ctrl+Shift+P` / `A` / `W` toggle projects / calendar / notes-tasks,
+  `Ctrl+Alt+=` / `-` / `0` text size, `Ctrl+,` settings, `F1` all shortcuts (see `src/horizon/shortcuts.py`)
 - **HTTP API** — Local REST API for external integrations (port stored in `~/.horizon/api.port`)
 - **MCP server** — Model Context Protocol server for AI agent integration
 

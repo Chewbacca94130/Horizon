@@ -3,8 +3,8 @@ import ctypes.wintypes
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QFont, QFontDatabase, QIcon
-from PySide6.QtWidgets import QApplication, QMainWindow, QSplitter, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QIcon, QKeySequence, QShortcut
+from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSplitter, QStackedWidget, QVBoxLayout, QWidget
 
 from horizon import theme as _theme
 from horizon import updater
@@ -17,12 +17,14 @@ from horizon.folder import FolderRepository
 from horizon.image import ImageRepository
 from horizon.note import NoteFormat, NoteRepository, NoteVersionRepository
 from horizon.note_task import NoteTaskRepository
-from horizon.preferences import Preferences
+from horizon.preferences import UI_FONT_SIZE_DEFAULT, Preferences
 from horizon.project import ProjectRepository
 from horizon.search import SearchRepository
+from horizon.shortcuts import SHORTCUTS, SHORTCUTS_BY_ID
 from horizon.tag import TagRepository
 from horizon.task import SubtaskRepository, TaskRepository
 from horizon.task_filter import TaskFilterRepository
+from horizon.task_schedule import TaskScheduleRepository
 from horizon.widgets.task_filters import TaskFilterModel
 from horizon.titlebar import TitleBar, native_hit_test
 from horizon.widgets import CalendarMeeting, CommandBar, HomeWidget, NoteDetailWidget, NotesListWidget, ProjectDetailWidget, ProjectListWidget, RightPanelWidget, SearchResultsWidget
@@ -41,6 +43,7 @@ from horizon.archimate import ArchimateModelRepository
 from horizon.widgets.archimate import ArchimateWidget
 from horizon.widgets.debug_drop import DebugDropWidget
 from horizon.widgets.diagrams import DiagramEditorWidget, DiagramsListWidget
+from horizon.widgets.settings import PROJECT_BAR_LABELS, THEME_LABELS, SettingsDialog, ShortcutsDialog, VersionDialog
 from horizon.widgets.updates import UpdateCheckWorker, UpdateDialog
 from horizon.toast import ToastNotification
 from horizon.pin_border import PinBorderOverlay
@@ -61,6 +64,9 @@ _SWP_NOMOVE     = 0x0002
 _SWP_NOACTIVATE = 0x0010
 _PIN_HOTKEY_ID  = 1
 _SW_RESTORE     = 9
+
+# Taille rendue à une fenêtre qui était masquée lors de l'enregistrement de la disposition.
+_DEFAULT_PANEL_SIZE = 240
 
 _MOD_MAP = {"alt": _MOD_ALT, "ctrl": _MOD_CONTROL, "shift": _MOD_SHIFT, "win": _MOD_WIN}
 
@@ -89,12 +95,10 @@ class MainWindow(QMainWindow):
     def __init__(self, db: Database) -> None:
         self._db = db
         self._prefs = Preferences()
-        _theme.init()
+        _theme.init(self._prefs.theme_mode)
         QApplication.instance().setStyleSheet(_theme.make_stylesheet(_theme.current()))
         QFontDatabase.addApplicationFont(":/fonts/JetBrainsMono-Regular.ttf")
-        app_font = QFont(_theme.current().font_family)
-        app_font.setPointSize(9)
-        QApplication.instance().setFont(app_font)
+        self._apply_font_size()
         super().__init__()
         # Keep WS_OVERLAPPEDWINDOW (includes WS_THICKFRAME + WS_CAPTION) so that
         # Windows Aero snap and Win+arrow shortcuts work. The native title bar and
@@ -120,6 +124,7 @@ class MainWindow(QMainWindow):
         image_repo = ImageRepository(db)
         self._image_repo = image_repo
         self._search_repo = SearchRepository(db)
+        self._schedule_repo = TaskScheduleRepository(db)
         # Une note a au plus une fenêtre détachée, pense-bête ou non : deux éditeurs
         # concurrents sur la même note divergeraient l'un de l'autre.
         self._note_windows: dict[int, NoteWindow] = {}
@@ -135,10 +140,17 @@ class MainWindow(QMainWindow):
         self._diagram_return_index: int | None = None
         self._current_project = None
 
-        self._splitter = QSplitter(Qt.Orientation.Horizontal)
+        # Disposition : _h_splitter porte [projets si à gauche] centre | calendrier ;
+        # _v_splitter l'empile avec la barre de projets quand elle est en haut ou en bas.
+        self._v_splitter = QSplitter(Qt.Orientation.Vertical)
+        self._v_splitter.setChildrenCollapsible(False)
+        self._h_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._h_splitter.setChildrenCollapsible(False)
+        self._v_splitter.addWidget(self._h_splitter)
+        self._layout_position: str | None = None  # position dont les tailles sont affichées
 
         self._project_list = ProjectListWidget(self._proj_repo)
-        self._splitter.addWidget(self._project_list)
+        self._h_splitter.addWidget(self._project_list)
 
         self._right_stack = QStackedWidget()
 
@@ -195,18 +207,15 @@ class MainWindow(QMainWindow):
         self._diagram_editor = DiagramEditorWidget(self._diagram_repo, self._proj_repo)
         self._right_stack.addWidget(self._diagram_editor)         # index 14
 
-        self._splitter.addWidget(self._right_stack)
+        self._h_splitter.addWidget(self._right_stack)
 
-        self._right_panel = RightPanelWidget()
-        self._splitter.addWidget(self._right_panel)
-
-        self._splitter.setStretchFactor(0, 0)  # left panel keeps its natural width
-        self._splitter.setStretchFactor(1, 1)  # center panel absorbs extra space
-        self._splitter.setStretchFactor(2, 0)  # right panel keeps its natural width
+        self._right_panel = RightPanelWidget(self._schedule_repo)
+        self._h_splitter.addWidget(self._right_panel)
 
         self._command_bar = CommandBar()
 
         self._right_panel.create_note_requested.connect(self._on_create_note_from_meeting)
+        self._right_panel.task_open_requested.connect(self._on_task_from_search)
         self._search_results.note_requested.connect(self._open_note_from_notes)
         self._search_results.task_requested.connect(self._on_task_from_search)
         self._search_results.project_requested.connect(self._on_project_from_search)
@@ -251,15 +260,17 @@ class MainWindow(QMainWindow):
         container_layout.setContentsMargins(0, 0, 0, 0)
         container_layout.setSpacing(0)
 
-        self._title_bar = TitleBar(self, subtitle="workspace")
+        self._settings_dialog: SettingsDialog | None = None
+        self._available_release: updater.ReleaseInfo | None = None
+        self._main_menu = self._build_main_menu()
+        self._title_bar = TitleBar(self, subtitle="workspace", menu=self._main_menu)
         container_layout.addWidget(self._title_bar)
         container_layout.addWidget(self._command_bar)
-        container_layout.addWidget(self._splitter, stretch=1)
+        container_layout.addWidget(self._v_splitter, stretch=1)
 
         self.setCentralWidget(container)
-        saved = self._prefs.splitter_sizes
-        if saved:
-            self._splitter.setSizes(saved)
+        self._apply_layout()
+        self._install_shortcuts()
 
         self._pin_toast: ToastNotification | None = None
         self._pin_borders: dict[int, PinBorderOverlay] = {}
@@ -270,12 +281,287 @@ class MainWindow(QMainWindow):
         # Différé : laisse l'interface et QtWebEngine démarrer avant d'aller sur le réseau.
         QTimer.singleShot(5000, self._check_for_updates)
 
+    # ── Disposition des fenêtres ────────────────────────────────────────────
+
+    def _apply_layout(self) -> None:
+        """Place la barre de projets et affiche / masque les fenêtres selon les préférences.
+
+        Les tailles des séparateurs sont mémorisées par position de la barre : passer de
+        « à gauche » à « en haut » puis revenir retrouve la disposition d'avant.
+        """
+        prefs = self._prefs
+        position = prefs.project_bar_position
+        if self._layout_position is not None and self._layout_position != position:
+            self._remember_layout_sizes()
+
+        if position == "left":
+            self._h_splitter.insertWidget(0, self._project_list)
+            self._project_list.set_horizontal(False)
+        elif position == "top":
+            self._v_splitter.insertWidget(0, self._project_list)
+            self._project_list.set_horizontal(True)
+        else:  # bottom
+            self._v_splitter.addWidget(self._project_list)
+            self._project_list.set_horizontal(True)
+
+        # Au moins une fenêtre visible : sinon la zone centrale revient d'office.
+        if not (prefs.show_projects or prefs.show_calendar or prefs.show_workspace):
+            prefs.show_workspace = True
+        self._project_list.setVisible(prefs.show_projects)
+        self._right_stack.setVisible(prefs.show_workspace)
+        self._right_panel.setVisible(prefs.show_calendar)
+        # Sans zone centrale, le calendrier (ou les projets) prend la place libérée.
+        for i in range(self._h_splitter.count()):
+            widget = self._h_splitter.widget(i)
+            stretch = 1 if widget is self._right_stack or (
+                not prefs.show_workspace and widget is self._right_panel) else 0
+            self._h_splitter.setStretchFactor(i, stretch)
+        self._v_splitter.setStretchFactor(self._v_splitter.indexOf(self._h_splitter), 1)
+        if self._v_splitter.indexOf(self._project_list) >= 0:
+            self._v_splitter.setStretchFactor(self._v_splitter.indexOf(self._project_list), 0)
+
+        if self._layout_position != position:
+            self._restore_layout_sizes(position)
+            self._layout_position = position
+        self._sync_menu_state()
+
+    def _remember_layout_sizes(self) -> None:
+        if self._layout_position is None:
+            return
+        self._prefs.set_layout_sizes(
+            self._layout_position, self._h_splitter.sizes(), self._v_splitter.sizes()
+        )
+        if self._layout_position == "left":
+            self._prefs.splitter_sizes = self._h_splitter.sizes()
+
+    def _restore_layout_sizes(self, position: str) -> None:
+        saved = self._prefs.get_layout_sizes(position)
+
+        def usable(sizes) -> list[int] | None:
+            # Une fenêtre masquée au moment de l'enregistrement a une taille 0 : on lui
+            # rend une taille raisonnable pour qu'elle réapparaisse à l'affichage.
+            if not sizes or not any(size > 0 for size in sizes):
+                return None
+            return [size if size > 0 else _DEFAULT_PANEL_SIZE for size in sizes]
+
+        h = usable(saved.get("h"))
+        if h and len(h) == self._h_splitter.count():
+            self._h_splitter.setSizes(h)
+        else:
+            # Première ouverture dans cette position : calendrier assez large pour sa
+            # navigation de date, zone centrale avec tout le reste.
+            total = max(self._h_splitter.width(), self.width(), 1000)
+            calendar = 280
+            if self._h_splitter.count() == 3:
+                bar = 220
+                self._h_splitter.setSizes([bar, total - bar - calendar, calendar])
+            else:
+                self._h_splitter.setSizes([total - calendar, calendar])
+        v = usable(saved.get("v"))
+        if v and len(v) == self._v_splitter.count():
+            self._v_splitter.setSizes(v)
+        elif self._v_splitter.count() == 2:
+            # Barre horizontale : hauteur juste suffisante pour une rangée de cartes.
+            total = max(self._v_splitter.height(), 600)
+            bar = 64
+            sizes = [bar, total - bar] if position == "top" else [total - bar, bar]
+            self._v_splitter.setSizes(sizes)
+
+    def _set_layout_pref(self, **changes) -> None:
+        for name, value in changes.items():
+            setattr(self._prefs, name, value)
+        self._apply_layout()
+        self._prefs.save()
+        if self._settings_dialog is not None:
+            self._settings_dialog.reload()
+
+    def _toggle_window(self, pref_name: str) -> None:
+        self._set_layout_pref(**{pref_name: not getattr(self._prefs, pref_name)})
+
+    # ── Apparence ────────────────────────────────────────────────────────────
+
+    def _apply_font_size(self) -> None:
+        app_font = QFont(_theme.current().font_family)
+        app_font.setPointSize(self._prefs.ui_font_size)
+        QApplication.instance().setFont(app_font)
+
+    def _step_font_size(self, delta: int | None) -> None:
+        """Ctrl+Alt+= / Ctrl+Alt+- ; None revient à la taille par défaut."""
+        size = UI_FONT_SIZE_DEFAULT if delta is None else self._prefs.ui_font_size + delta
+        self._prefs.ui_font_size = size
+        self._apply_font_size()
+        self._prefs.save()
+        if self._settings_dialog is not None:
+            self._settings_dialog.reload()
+
+    def _set_theme_mode(self, mode: str) -> None:
+        if mode == self._prefs.theme_mode:
+            return
+        self._prefs.theme_mode = mode
+        self._prefs.save()
+        if self._settings_dialog is not None:
+            self._settings_dialog.reload()
+        # Gardée en attribut : sans référence Python, la notification disparaîtrait aussitôt.
+        self._theme_toast = ToastNotification("Thème appliqué au prochain démarrage")
+
+    def _on_settings_changed(self) -> None:
+        self._apply_layout()
+        self._apply_font_size()
+        self._prefs.save()
+
+    # ── Menu principal (☰ de la barre de titre) ──────────────────────────────
+
+    def _build_main_menu(self) -> QMenu:
+        menu = QMenu(self)
+
+        settings_action = menu.addAction("Paramètres…")
+        settings_action.setShortcut(QKeySequence(SHORTCUTS_BY_ID["settings"].sequence))
+        settings_action.triggered.connect(self._show_settings)
+
+        windows_menu = menu.addMenu("Fenêtres")
+        self._window_actions: dict[str, QAction] = {}
+        for pref_name, label, shortcut_id in (
+            ("show_projects", "Projets", "toggle_projects"),
+            ("show_calendar", "Calendrier", "toggle_calendar"),
+            ("show_workspace", "Notes et tâches", "toggle_workspace"),
+        ):
+            action = windows_menu.addAction(label)
+            action.setCheckable(True)
+            action.setShortcut(QKeySequence(SHORTCUTS_BY_ID[shortcut_id].sequence))
+            action.triggered.connect(lambda _checked=False, n=pref_name: self._toggle_window(n))
+            self._window_actions[pref_name] = action
+
+        bar_menu = menu.addMenu("Barre de projets")
+        bar_group = QActionGroup(bar_menu)
+        self._bar_actions: dict[str, QAction] = {}
+        for value, label in PROJECT_BAR_LABELS:
+            action = bar_menu.addAction(label)
+            action.setCheckable(True)
+            bar_group.addAction(action)
+            action.triggered.connect(
+                lambda _checked=False, v=value: self._set_layout_pref(project_bar_position=v, show_projects=True)
+            )
+            self._bar_actions[value] = action
+        bar_menu.addSeparator()
+        hide_action = bar_menu.addAction("Masquée")
+        hide_action.setCheckable(True)
+        bar_group.addAction(hide_action)
+        hide_action.triggered.connect(lambda: self._set_layout_pref(show_projects=False))
+        self._bar_actions["hidden"] = hide_action
+
+        theme_menu = menu.addMenu("Thème")
+        theme_group = QActionGroup(theme_menu)
+        self._theme_actions: dict[str, QAction] = {}
+        for value, label in THEME_LABELS:
+            action = theme_menu.addAction(label)
+            action.setCheckable(True)
+            theme_group.addAction(action)
+            action.triggered.connect(lambda _checked=False, v=value: self._set_theme_mode(v))
+            self._theme_actions[value] = action
+
+        menu.addSeparator()
+        shortcuts_action = menu.addAction("Raccourcis clavier…")
+        shortcuts_action.setShortcut(QKeySequence(SHORTCUTS_BY_ID["shortcuts_help"].sequence))
+        shortcuts_action.triggered.connect(self._show_shortcuts)
+        self._version_action = menu.addAction("Version…")
+        self._version_action.triggered.connect(self._show_version)
+        menu.aboutToShow.connect(self._sync_menu_state)
+        return menu
+
+    def _sync_menu_state(self) -> None:
+        if not hasattr(self, "_window_actions"):
+            return
+        prefs = self._prefs
+        for pref_name, action in self._window_actions.items():
+            action.setChecked(getattr(prefs, pref_name))
+        key = prefs.project_bar_position if prefs.show_projects else "hidden"
+        self._bar_actions[key].setChecked(True)
+        self._theme_actions[prefs.theme_mode].setChecked(True)
+        if self._available_release is not None:
+            self._version_action.setText(f"Version…  ✦ {self._available_release.version} disponible")
+        else:
+            self._version_action.setText("Version…")
+
+    def _show_settings(self) -> None:
+        if self._settings_dialog is None:
+            self._settings_dialog = SettingsDialog(self._prefs, self)
+            self._settings_dialog.settings_changed.connect(self._on_settings_changed)
+        self._settings_dialog.reload()
+        self._settings_dialog.show()
+        self._settings_dialog.raise_()
+        self._settings_dialog.activateWindow()
+
+    def _show_shortcuts(self) -> None:
+        ShortcutsDialog(self).exec()
+
+    def _show_version(self) -> None:
+        dialog = VersionDialog(self._available_release, self)
+        dialog.update_requested.connect(self._on_update_available)
+        dialog.exec()
+
+    # ── Raccourcis clavier ───────────────────────────────────────────────────
+
+    def _install_shortcuts(self) -> None:
+        handlers = {
+            "nav_board": self._show_home,
+            "nav_notes": self._show_notes,
+            "nav_tags": self._show_tags,
+            "nav_deliverables": self._show_deliverables,
+            "nav_media": self._show_media,
+            "nav_archimate": self._show_archimate,
+            "nav_diagrams": self._show_diagrams,
+            "search": self._focus_search,
+            "new_note": self._quick_new_note,
+            "new_task": self._quick_new_task,
+            "zoom_in": lambda: self._step_font_size(1),
+            "zoom_out": lambda: self._step_font_size(-1),
+            "zoom_reset": lambda: self._step_font_size(None),
+        }
+        # Les autres raccourcis (fenêtres, paramètres, aide) sont portés par les actions
+        # du menu ; ajoutées à la fenêtre, elles restent actives menu fermé.
+        for action in (*self._window_actions.values(), *self._main_menu.actions()):
+            if not action.shortcut().isEmpty():
+                self.addAction(action)
+        self._shortcuts: list[QShortcut] = []
+        for shortcut in SHORTCUTS:
+            handler = handlers.get(shortcut.id)
+            if handler is None:
+                continue
+            sc = QShortcut(QKeySequence(shortcut.sequence), self)
+            sc.activated.connect(handler)
+            self._shortcuts.append(sc)
+
+    def _ensure_workspace_visible(self) -> None:
+        if not self._prefs.show_workspace:
+            self._set_layout_pref(show_workspace=True)
+
+    def _focus_search(self) -> None:
+        self._command_bar.focus_search()
+
+    def _quick_new_note(self) -> None:
+        self._ensure_workspace_visible()
+        project_id = None
+        if self._right_stack.currentIndex() == 1 and self._current_project is not None:
+            project_id = self._current_project.id
+        self._notes_list.create_note(project_id)
+
+    def _quick_new_task(self) -> None:
+        self._ensure_workspace_visible()
+        in_project = self._right_stack.currentIndex() == 1 and self._current_project is not None
+        self._home_widget.create_task(self._current_project.id if in_project else None)
+        if in_project:
+            self._project_detail.load_project(self._current_project)
+
+    # ── Mises à jour ─────────────────────────────────────────────────────────
+
     def _check_for_updates(self) -> None:
         self._update_check_worker = UpdateCheckWorker(self)
         self._update_check_worker.update_available.connect(self._on_update_available)
         self._update_check_worker.start()
 
     def _on_update_available(self, release: updater.ReleaseInfo) -> None:
+        self._available_release = release
+        self._sync_menu_state()
         dialog = UpdateDialog(release, self)
         dialog.install_ready.connect(self._install_update)
         dialog.exec()
@@ -383,6 +669,7 @@ class MainWindow(QMainWindow):
         self._command_bar.set_active("board")
         self._home_widget.load()
         self._right_stack.setCurrentIndex(0)
+        self._right_panel.refresh_tasks()
 
     def _show_project(self, project) -> None:
         if project is None:
@@ -392,6 +679,7 @@ class MainWindow(QMainWindow):
         self._command_bar.clear_active()
         self._project_detail.load_project(project)
         self._right_stack.setCurrentIndex(1)
+        self._right_panel.refresh_tasks()
 
     def _show_notes(self) -> None:
         self._project_list.clear_selection()
@@ -696,6 +984,6 @@ class MainWindow(QMainWindow):
         self._prefs.window_maximized = self.isMaximized()
         if not self.isMaximized():
             self._prefs.window_size = (self.width(), self.height())
-        self._prefs.splitter_sizes = self._splitter.sizes()
+        self._remember_layout_sizes()
         self._prefs.save()
         super().closeEvent(event)

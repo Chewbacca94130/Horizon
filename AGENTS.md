@@ -92,6 +92,9 @@ Detailed workflows: [docs/agent-workflows.md](docs/agent-workflows.md)
 | [src/horizon/widgets/task_filters.py](src/horizon/widgets/task_filters.py) | `TaskFilterModel` (shared selection, 5 s debounced save) + `TaskFilterBar` used by the ALL TASKS and project boards |
 | [src/horizon/note_window.py](src/horizon/note_window.py) | Detached note window, windowed and sticky (pinned) modes |
 | [src/horizon/preferences.py](src/horizon/preferences.py) | Preferences properties and explicit persistence |
+| [src/horizon/task_schedule.py](src/horizon/task_schedule.py) | `TaskSchedule` + `TaskScheduleRepository`: a task dropped on the calendar timeline (`task_schedules`, one slot per task) |
+| [src/horizon/shortcuts.py](src/horizon/shortcuts.py) | Main-window keyboard shortcuts (single source for `MainWindow` and the help dialog) |
+| [src/horizon/widgets/settings.py](src/horizon/widgets/settings.py) | `SettingsDialog` (windows, project bar position, theme, text size), `VersionDialog`, `ShortcutsDialog`; opened from the ☰ title-bar menu |
 | [src/horizon/version.py](src/horizon/version.py) | Running version: `VERSION` baked in by CI, else `pyproject.toml` |
 | [src/horizon/updater.py](src/horizon/updater.py) | Self-update from GitHub Releases: check, download + SHA-256, staging, detached PowerShell swap |
 | [src/horizon/widgets/updates.py](src/horizon/widgets/updates.py) | `UpdateCheckWorker`, `UpdateDownloadWorker`, `UpdateDialog` (startup check wired in `MainWindow`) |

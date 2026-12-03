@@ -1,0 +1,100 @@
+{
+  "name": "dark",
+  "font_family": "JetBrains Mono",
+  "accent_color": "#4f8df7",
+
+  "app_bg":              "#0f141c",
+  "surface_bg":          "#161d29",
+  "surface_alt_bg":      "#1b2331",
+  "text":                "#dde4ee",
+  "border":              "#2a3445",
+
+  "input_bg":            "#121925",
+  "button_bg":           "#1b2331",
+  "button_hover":        "#232d3e",
+  "button_pressed":      "#2c384b",
+
+  "scrollbar_bg":        "transparent",
+  "scrollbar_handle":    "#364256",
+  "scrollbar_handle_hover": "#4b5a72",
+
+  "list_selected_bg":    "#1e2d48",
+  "list_selected_text":  "#f1f5fb",
+
+  "tile_bg":                      "#1b2331",
+  "tile_border":                  "#2a3445",
+  "tile_text":                    "#dde4ee",
+  "tile_checkbox_border":         "#4b5a72",
+  "tile_checkbox_checked_bg":     "#4f8df7",
+  "tile_checkbox_checked_border": "#4f8df7",
+  "tile_project_label":           "#8a97ab",
+
+  "priority_low":    "#6b788c",
+  "priority_medium": "#4f8df7",
+  "priority_high":   "#f26464",
+
+  "calendar_bg":             "#161d29",
+  "calendar_label":          "#6b788c",
+  "calendar_hour_line":      "#232d3e",
+  "calendar_half_hour_line": "#1b2331",
+  "calendar_event_bg":       "#1f3157",
+  "calendar_event_text":     "#e6edf7",
+  "calendar_now_line":       "#f26464",
+
+  "clock_face":        "#0a0e14",
+  "clock_ring":        "#1f2733",
+  "clock_tick_hour":   "#2dd4bf",
+  "clock_tick_minute": "#1f2733",
+  "clock_hand":        "#e2e8f0",
+  "clock_second":      "#2dd4bf",
+
+  "gshock_case":        "#0a0e14",
+  "gshock_case_shadow": "#05070b",
+  "gshock_bezel":       "#1f2733",
+  "gshock_lcd_bg":      "#06110f",
+  "gshock_lcd_fg":      "#2dd4bf",
+  "gshock_lcd_dim":     "#0a1814",
+  "gshock_lcd_label":   "#1f8a78",
+  "gshock_lcd_alarm":   "#ef9f4a",
+  "gshock_screw":       "#222b38",
+
+  "nav_btn_gradient_from": "rgba(79,141,247,40)",
+  "nav_btn_gradient_to":   "rgba(45,212,191,40)",
+
+  "color_btn_border":  "#4b5a72",
+  "delete_btn_text":   "#ffffff",
+  "delete_btn_bg":     "#d64545",
+
+  "preview_text":               "#dde4ee",
+  "preview_bg":                 "#161d29",
+  "preview_border":             "#2a3445",
+  "preview_code_bg":            "#1b2331",
+  "preview_blockquote_border":  "#4f8df7",
+  "preview_blockquote_bg":      "#19212e",
+  "preview_blockquote_text":    "#a3afc2",
+  "preview_link":               "#6ea2ff",
+  "preview_table_header_bg":    "#1b2331",
+
+  "titlebar_bg":          "#0a0e14",
+  "titlebar_border":      "#1c2940",
+  "titlebar_text":        "#e8edf5",
+  "titlebar_muted":       "#5b6b85",
+  "titlebar_muted_hover": "#8fa3c0",
+  "titlebar_accent":      "#4fc3f7",
+  "titlebar_input_bg":    "#101a2c",
+  "clock_live_dot":       "#34d399",
+
+  "list_selected_accent":     "#2dd4bf",
+  "project_list_selected_bg": "#1e2d48",
+
+  "editor_syntax_muted":   "#6b788c",
+  "editor_selection_bg":   "#2b4a80",
+  "editor_active_line_bg": "#4f8df714",
+  "board_frame_bg":    "#121925",
+  "notes_panel_bg":    "#131a26",
+  "notes_folder_text": "#e6edf7",
+  "notes_note_text":   "#a3afc2",
+  "command_bar_bg":    "#111824",
+
+  "is_dark": true
+}

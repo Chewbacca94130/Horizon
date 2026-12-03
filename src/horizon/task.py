@@ -23,6 +23,10 @@ TASK_STATE_GLYPHS = {
 }
 
 
+# Type MIME d'une tâche glissée depuis un board (vers une autre colonne ou le calendrier).
+TASK_MIME = "application/x-horizon-task-id"
+
+
 class TaskPriority(Enum):
     Low    = "Low"
     Medium = "Medium"
