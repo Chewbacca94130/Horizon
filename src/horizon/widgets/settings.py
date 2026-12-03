@@ -97,7 +97,7 @@ class SettingsDialog(QDialog):
         for value, label in THEME_LABELS:
             self._theme.addItem(label, userData=value)
         look_form.addRow("Thème", self._theme)
-        self._theme_hint = QLabel("Le thème s'applique au prochain démarrage d'Horizon.")
+        self._theme_hint = QLabel("Changer de thème redémarre Horizon (après confirmation).")
         self._theme_hint.setWordWrap(True)
         self._theme_hint.setStyleSheet("color: gray; font-size: 11px;")
         look_form.addRow(self._theme_hint)

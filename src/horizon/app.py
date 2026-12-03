@@ -11,7 +11,7 @@ from horizon import updater
 from horizon.attachment import AttachmentRepository
 from horizon.database import Database
 from horizon.diagram import DiagramRepository
-from horizon.dialogs import AlertDialog, NoteFormatDialog
+from horizon.dialogs import AlertDialog, ConfirmDialog, NoteFormatDialog
 from horizon.document import DocumentRepository
 from horizon.folder import FolderRepository
 from horizon.image import ImageRepository
@@ -19,6 +19,7 @@ from horizon.note import NoteFormat, NoteRepository, NoteVersionRepository
 from horizon.note_task import NoteTaskRepository
 from horizon.preferences import UI_FONT_SIZE_DEFAULT, Preferences
 from horizon.project import ProjectRepository
+from horizon.restart import schedule_relaunch
 from horizon.search import SearchRepository
 from horizon.shortcuts import SHORTCUTS, SHORTCUTS_BY_ID
 from horizon.tag import TagRepository
@@ -96,6 +97,8 @@ class MainWindow(QMainWindow):
         self._db = db
         self._prefs = Preferences()
         _theme.init(self._prefs.theme_mode)
+        self._loaded_theme_variant = _theme.resolve_variant(self._prefs.theme_mode)
+        self._restart_offered_for: str | None = None
         QApplication.instance().setStyleSheet(_theme.make_stylesheet(_theme.current()))
         QFontDatabase.addApplicationFont(":/fonts/JetBrainsMono-Regular.ttf")
         self._apply_font_size()
@@ -401,13 +404,41 @@ class MainWindow(QMainWindow):
         self._prefs.save()
         if self._settings_dialog is not None:
             self._settings_dialog.reload()
-        # Gardée en attribut : sans référence Python, la notification disparaîtrait aussitôt.
-        self._theme_toast = ToastNotification("Thème appliqué au prochain démarrage")
+        self._offer_theme_restart()
+
+    def _offer_theme_restart(self) -> None:
+        """Les widgets lisent les couleurs à leur construction : un autre thème demande
+        de relancer Horizon. On le propose, une fois par thème choisi."""
+        wanted = _theme.resolve_variant(self._prefs.theme_mode)
+        if wanted == self._loaded_theme_variant or wanted == self._restart_offered_for:
+            return
+        self._restart_offered_for = wanted
+        if ConfirmDialog.ask(
+            "Thème",
+            "Le nouveau thème s'applique au redémarrage d'Horizon.\n\nRedémarrer maintenant ?",
+            self,
+        ):
+            self.restart()
+
+    def restart(self) -> None:
+        """Ferme Horizon proprement (notes enregistrées) puis le relance."""
+        try:
+            schedule_relaunch()
+        except OSError as exc:
+            AlertDialog.warn("Redémarrage", f"Impossible de relancer Horizon : {exc}", self)
+            return
+        for win in list(self._note_windows.values()):
+            win.close()
+        if self._settings_dialog is not None:
+            self._settings_dialog.close()
+        self.close()
+        QApplication.quit()
 
     def _on_settings_changed(self) -> None:
         self._apply_layout()
         self._apply_font_size()
         self._prefs.save()
+        self._offer_theme_restart()
 
     # ── Menu principal (☰ de la barre de titre) ──────────────────────────────
 
