@@ -14,7 +14,8 @@ Manage notes, tasks, projects, deliverables, and calendar — all in one place, 
 - **Tags** — Auto-extracted `#hashtags` from note/task body, searchable globally
 - **Full-text search** — FTS5-powered search across notes, tasks, and projects
 - **Calendar** — Outlook calendar integration (reads meetings via `win32com`), with day-by-day navigation;
-  drag a task from a board onto the timeline to schedule it (30 min slot, snapped to the quarter hour)
+  drag a task from a board onto the timeline to schedule it (30 min slot, snapped to the quarter hour);
+  drag its bottom edge or use right-click > Durée to change its duration
 - **Layout** — Project bar on the left, top or bottom, or hidden; projects, calendar and notes/tasks
   windows can each be shown or hidden; resizable panels, sizes remembered per bar position
 - **Main menu (☰)** — Settings (windows, layout, theme, text size), keyboard shortcuts help, and

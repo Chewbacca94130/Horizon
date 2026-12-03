@@ -10,8 +10,19 @@ from horizon import theme as _theme
 from horizon.task import TASK_MIME
 from horizon.task_schedule import DEFAULT_SCHEDULE_MINUTES, TaskSchedule, TaskScheduleRepository
 
-# Pas d'aimantation, en minutes, d'une tâche déposée sur la timeline.
+# Pas d'aimantation, en minutes, d'une tâche déposée ou redimensionnée sur la timeline.
 _SNAP_MINUTES = 15
+# Hauteur (px) de la poignée en bas d'une tâche planifiée qui change sa durée.
+_RESIZE_GRIP = 6
+# Durées proposées par le menu contextuel d'une tâche planifiée.
+_DURATION_CHOICES = (15, 30, 45, 60, 90, 120, 180, 240)
+
+
+def _format_duration(minutes: int) -> str:
+    hours, mins = divmod(minutes, 60)
+    if not hours:
+        return f"{mins} min"
+    return f"{hours} h" if not mins else f"{hours} h {mins:02d}"
 
 try:
     import win32com.client as _win32com
@@ -95,6 +106,7 @@ class CalendarTimelineWidget(QWidget):
     task_dropped = Signal(int, object)      # (task_id, start: datetime)
     task_unschedule_requested = Signal(int)
     task_open_requested = Signal(int)
+    task_duration_changed = Signal(int, int)  # (task_id, minutes)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -103,9 +115,12 @@ class CalendarTimelineWidget(QWidget):
         self._day = _date.today()
         self._layout_cache: list[tuple] = []  # list of (CalendarMeeting | TaskSchedule, QRect)
         self._drop_start: _datetime | None = None  # aperçu du créneau pendant un glisser
+        self._drop_minutes = DEFAULT_SCHEDULE_MINUTES
         self._press_task: TaskSchedule | None = None
         self._press_pos = QPoint()
+        self._resize_task: TaskSchedule | None = None  # tâche dont on tire le bord bas
         self.setAcceptDrops(True)
+        self.setMouseTracking(True)  # curseur de redimensionnement au survol du bord bas
         self.setFixedHeight((self.END_HOUR - self.START_HOUR) * self.HOUR_HEIGHT)
         self._repaint_timer = QTimer(self)
         self._repaint_timer.setInterval(60 * 1000)
@@ -124,11 +139,12 @@ class CalendarTimelineWidget(QWidget):
         self._layout_cache = []
         self.update()
 
-    def _time_at(self, y: int) -> _datetime:
-        """Heure (aimantée au quart d'heure) correspondant à une ordonnée de la timeline."""
+    def _time_at(self, y: int, duration: int = DEFAULT_SCHEDULE_MINUTES) -> _datetime:
+        """Heure (aimantée au quart d'heure) correspondant à une ordonnée de la timeline,
+        bornée pour qu'un créneau de `duration` minutes tienne avant la fin de journée."""
         minutes = int(self.START_HOUR * 60 + y * 60 / self.HOUR_HEIGHT)
         minutes = round(minutes / _SNAP_MINUTES) * _SNAP_MINUTES
-        latest = self.END_HOUR * 60 - DEFAULT_SCHEDULE_MINUTES
+        latest = self.END_HOUR * 60 - min(duration, (self.END_HOUR - self.START_HOUR) * 60)
         minutes = max(self.START_HOUR * 60, min(minutes, latest))
         return _datetime.combine(self._day, _datetime.min.time()) + _timedelta(minutes=minutes)
 
@@ -148,7 +164,9 @@ class CalendarTimelineWidget(QWidget):
             event.ignore()
             return
         event.acceptProposedAction()
-        start = self._time_at(event.position().toPoint().y())
+        # Une tâche déjà planifiée garde sa durée quand on la déplace.
+        self._drop_minutes = self._duration_of(self._mime_task_id(event.mimeData()))
+        start = self._time_at(event.position().toPoint().y(), self._drop_minutes)
         if start != self._drop_start:
             self._drop_start = start
             self.update()
@@ -164,13 +182,43 @@ class CalendarTimelineWidget(QWidget):
         if not event.mimeData().hasFormat(TASK_MIME):
             event.ignore()
             return
-        try:
-            task_id = int(event.mimeData().data(TASK_MIME).data().decode())
-        except ValueError:
+        task_id = self._mime_task_id(event.mimeData())
+        if task_id is None:
             event.ignore()
             return
         event.acceptProposedAction()
-        self.task_dropped.emit(task_id, self._time_at(event.position().toPoint().y()))
+        duration = self._duration_of(task_id)
+        self.task_dropped.emit(task_id, self._time_at(event.position().toPoint().y(), duration))
+
+    @staticmethod
+    def _mime_task_id(mime) -> int | None:
+        try:
+            return int(mime.data(TASK_MIME).data().decode())
+        except ValueError:
+            return None
+
+    def _duration_of(self, task_id: int | None) -> int:
+        for task in self._tasks:
+            if task.task_id == task_id:
+                return task.minutes
+        return DEFAULT_SCHEDULE_MINUTES
+
+    def _task_rect(self, task_id: int) -> QRect | None:
+        for item, rect in self._layout_cache:
+            if isinstance(item, TaskSchedule) and item.task_id == task_id:
+                return rect
+        return None
+
+    def _resize_handle_at(self, pos: QPoint) -> TaskSchedule | None:
+        """Tâche planifiée dont la poignée du bas (changement de durée) est sous `pos`."""
+        for item, rect in self._layout_cache:
+            if (
+                isinstance(item, TaskSchedule)
+                and rect.left() <= pos.x() <= rect.right()
+                and rect.bottom() - _RESIZE_GRIP <= pos.y() <= rect.bottom() + 2
+            ):
+                return item
+        return None
 
     def _task_at(self, pos: QPoint) -> TaskSchedule | None:
         for item, rect in self._layout_cache:
@@ -290,8 +338,15 @@ class CalendarTimelineWidget(QWidget):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(rect.adjusted(0, 0, -1, -1))
                 painter.fillRect(QRect(rect.x(), rect.y(), 3, rect.height()), QColor(t.accent_color))
+                # Poignée de durée : petit trait centré sur le bord bas.
+                grip_w = min(24, rect.width() // 3)
+                painter.fillRect(
+                    QRect(rect.center().x() - grip_w // 2, rect.bottom() - 3, grip_w, 2),
+                    QColor(t.accent_color),
+                )
                 painter.setPen(QColor(t.text))
-                label = f"☐ {meeting.title}"
+                span = f"{meeting.start:%H:%M}–{meeting.end:%H:%M}"
+                label = f"☐ {meeting.title}\n{span}" if rect.height() >= 34 else f"☐ {meeting.title}  {span}"
             else:
                 painter.fillRect(rect, QColor(t.calendar_event_bg))
                 painter.setPen(QColor(t.calendar_event_text))
@@ -304,7 +359,7 @@ class CalendarTimelineWidget(QWidget):
 
         if self._drop_start is not None:
             y_top = int(self._y_for(self._drop_start))
-            height = int(DEFAULT_SCHEDULE_MINUTES * self.HOUR_HEIGHT / 60)
+            height = int(self._drop_minutes * self.HOUR_HEIGHT / 60)
             preview = QRect(event_left + 1, y_top + 1, available_w - 2, height - 2)
             accent = QColor(t.accent_color)
             fill = QColor(accent)
@@ -337,6 +392,12 @@ class CalendarTimelineWidget(QWidget):
     def mousePressEvent(self, event) -> None:
         pos = event.position().toPoint()
         if event.button() == Qt.MouseButton.LeftButton:
+            handle = self._resize_handle_at(pos)
+            if handle is not None:
+                # Tirer le bord bas change la durée (copie locale, enregistrée au relâché).
+                self._resize_task = TaskSchedule(handle.task_id, handle.start, handle.minutes, handle.title)
+                self._tasks = [self._resize_task if t.task_id == handle.task_id else t for t in self._tasks]
+                return
             # Une tâche planifiée se déplace en la glissant ailleurs sur la timeline.
             self._press_task = self._task_at(pos)
             self._press_pos = pos
@@ -349,6 +410,15 @@ class CalendarTimelineWidget(QWidget):
                         open_action.triggered.connect(
                             lambda checked=False, tid=meeting.task_id: self.task_open_requested.emit(tid)
                         )
+                        duration_menu = menu.addMenu("Durée")
+                        for minutes in _DURATION_CHOICES:
+                            action = duration_menu.addAction(_format_duration(minutes))
+                            action.setCheckable(True)
+                            action.setChecked(minutes == meeting.minutes)
+                            action.triggered.connect(
+                                lambda checked=False, tid=meeting.task_id, m=minutes:
+                                    self.task_duration_changed.emit(tid, m)
+                            )
                         remove_action = menu.addAction("Retirer du calendrier")
                         remove_action.triggered.connect(
                             lambda checked=False, tid=meeting.task_id: self.task_unschedule_requested.emit(tid)
@@ -363,6 +433,24 @@ class CalendarTimelineWidget(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        pos = event.position().toPoint()
+        if self._resize_task is not None:
+            task = self._resize_task
+            end_minutes = int(self.START_HOUR * 60 + pos.y() * 60 / self.HOUR_HEIGHT)
+            end_minutes = round(end_minutes / _SNAP_MINUTES) * _SNAP_MINUTES
+            start_minutes = task.start.hour * 60 + task.start.minute
+            end_minutes = min(end_minutes, self.END_HOUR * 60)
+            minutes = max(_SNAP_MINUTES, end_minutes - start_minutes)
+            if minutes != task.minutes:
+                task.minutes = minutes
+                self.update()
+            return
+        if not event.buttons():
+            on_handle = self._resize_handle_at(pos) is not None
+            if on_handle:
+                self.setCursor(Qt.CursorShape.SizeVerCursor)
+            else:
+                self.unsetCursor()
         task = self._press_task
         if (
             task is not None
@@ -381,7 +469,16 @@ class CalendarTimelineWidget(QWidget):
 
     def mouseReleaseEvent(self, event) -> None:
         self._press_task = None
+        if self._resize_task is not None:
+            task, self._resize_task = self._resize_task, None
+            self.task_duration_changed.emit(task.task_id, task.minutes)
+            return
         super().mouseReleaseEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self._resize_task is None:
+            self.unsetCursor()
+        super().leaveEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
         task = self._task_at(event.position().toPoint())
@@ -444,6 +541,7 @@ class MeetingsWidget(QWidget):
         self._timeline.task_dropped.connect(self._on_task_dropped)
         self._timeline.task_unschedule_requested.connect(self._on_task_unschedule)
         self._timeline.task_open_requested.connect(self.task_open_requested)
+        self._timeline.task_duration_changed.connect(self._on_task_duration_changed)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -481,7 +579,15 @@ class MeetingsWidget(QWidget):
     def _on_task_dropped(self, task_id: int, start: _datetime) -> None:
         if self._schedule_repo is None:
             return
-        self._schedule_repo.schedule(task_id, start)
+        existing = self._schedule_repo.get(task_id)
+        minutes = existing.minutes if existing is not None else DEFAULT_SCHEDULE_MINUTES
+        self._schedule_repo.schedule(task_id, start, minutes)
+        self.refresh_tasks()
+
+    def _on_task_duration_changed(self, task_id: int, minutes: int) -> None:
+        if self._schedule_repo is None:
+            return
+        self._schedule_repo.set_duration(task_id, minutes)
         self.refresh_tasks()
 
     def _on_task_unschedule(self, task_id: int) -> None:

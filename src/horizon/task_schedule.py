@@ -6,6 +6,7 @@ from horizon.database import Database
 
 # Durée d'un créneau posé par glisser-déposer d'une tâche sur le calendrier.
 DEFAULT_SCHEDULE_MINUTES = 30
+MIN_SCHEDULE_MINUTES = 15
 
 
 @dataclass
@@ -41,6 +42,14 @@ class TaskScheduleRepository:
         )
         self._db.conn.commit()
         return TaskSchedule(task_id, start, minutes)
+
+    def set_duration(self, task_id: int, minutes: int) -> None:
+        """Change la durée du créneau d'une tâche déjà planifiée (au moins un quart d'heure)."""
+        self._db.conn.execute(
+            "UPDATE task_schedules SET minutes = ? WHERE task_id = ?",
+            (max(MIN_SCHEDULE_MINUTES, int(minutes)), task_id),
+        )
+        self._db.conn.commit()
 
     def unschedule(self, task_id: int) -> None:
         self._db.conn.execute("DELETE FROM task_schedules WHERE task_id = ?", (task_id,))
