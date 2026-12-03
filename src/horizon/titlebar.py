@@ -21,14 +21,17 @@ def window_hit_test(
     bottom: int,
     scale: float,
     maximized: bool,
+    controls_width: int = _TITLEBAR_CONTROLS_WIDTH,
 ) -> int | None:
     """Win32 hit-test code for a frameless window, or None for the client area.
 
     All coordinates are physical pixels; `scale` converts the logical sizes of
-    the title bar and resize border to the window's DPI.
+    the title bar and resize border to the window's DPI. `controls_width` is the
+    logical width of the buttons at the right of the title bar, which must stay
+    clickable instead of dragging the window.
     """
     titlebar_height = round(_TITLEBAR_HEIGHT * scale)
-    controls_width = round(_TITLEBAR_CONTROLS_WIDTH * scale)
+    controls_width = round(controls_width * scale)
     if top <= y < top + titlebar_height and x < right - controls_width:
         return 2  # HTCAPTION — enables Win+arrows and Aero snap
 
@@ -75,15 +78,20 @@ def native_hit_test(window: QWidget, lparam: int) -> int | None:
     dpi = ctypes.windll.user32.GetDpiForWindow(hwnd)
     if not dpi:
         return None
+    controls_width = _TITLEBAR_CONTROLS_WIDTH
+    bar = window.findChild(TitleBar)
+    if bar is not None:
+        controls_width = bar.controls_width()
     return window_hit_test(
-        x, y, rect.left, rect.top, rect.right, rect.bottom, dpi / 96.0, window.isMaximized()
+        x, y, rect.left, rect.top, rect.right, rect.bottom, dpi / 96.0, window.isMaximized(),
+        controls_width,
     )
 
 
 class TitleBar(QWidget):
     """Barre de titre personnalisée au style Synthwave."""
 
-    def __init__(self, parent=None, *, subtitle: str = "", show_min_max: bool = True) -> None:
+    def __init__(self, parent=None, *, subtitle: str = "", show_min_max: bool = True, menu=None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setProperty("titlebar", "true")
@@ -144,6 +152,19 @@ class TitleBar(QWidget):
 
         layout.addStretch()
 
+        # Bouton du menu principal (Paramètres, Version…), à gauche des contrôles
+        # de fenêtre : il est exclu de la zone de déplacement par controls_width().
+        self._btn_menu: QPushButton | None = None
+        if menu is not None:
+            self._btn_menu = QPushButton("☰")
+            self._btn_menu.setProperty("title_btn", "menu")
+            self._btn_menu.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self._btn_menu.setToolTip("Menu")
+            self._btn_menu.clicked.connect(
+                lambda: menu.exec(self._btn_menu.mapToGlobal(self._btn_menu.rect().bottomLeft()))
+            )
+            layout.addWidget(self._btn_menu)
+
         # Bouton minimiser
         self._btn_min = QPushButton("—")
         self._btn_min.setProperty("title_btn", "min")
@@ -169,6 +190,12 @@ class TitleBar(QWidget):
         self._btn_close.setToolTip("Fermer")
         self._btn_close.clicked.connect(self._close_window)
         layout.addWidget(self._btn_close)
+
+    def controls_width(self) -> int:
+        """Largeur logique, depuis le bord droit, des boutons qui ne déplacent pas la fenêtre."""
+        if self._btn_menu is None or not self._btn_menu.isVisible() or self.width() <= 0:
+            return _TITLEBAR_CONTROLS_WIDTH
+        return max(_TITLEBAR_CONTROLS_WIDTH, self.width() - self._btn_menu.x())
 
     def _minimize(self) -> None:
         self.window().showMinimized()

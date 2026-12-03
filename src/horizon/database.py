@@ -146,6 +146,12 @@ CREATE TABLE IF NOT EXISTS attachments (
     data       BLOB    NOT NULL,
     created_at TEXT    NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS task_schedules (
+    task_id  INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    start    TEXT    NOT NULL,
+    minutes  INTEGER NOT NULL DEFAULT 30
+);
 """
 
 _SEARCH_INDEX_VERSION = 1
@@ -181,6 +187,7 @@ _MIGRATIONS = [
     "ALTER TABLE diagrams ADD COLUMN svg TEXT",
     "CREATE TABLE IF NOT EXISTS attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL, name TEXT NOT NULL, mime_type TEXT NOT NULL DEFAULT 'application/octet-stream', size INTEGER NOT NULL DEFAULT 0, data BLOB NOT NULL, created_at TEXT NOT NULL)",
     "ALTER TABLE diagrams ADD COLUMN kind TEXT NOT NULL DEFAULT 'drawio' CHECK(kind IN ('drawio','mindelixir'))",
+    "CREATE TABLE IF NOT EXISTS task_schedules (task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, start TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 30)",
 ]
 
 

@@ -136,13 +136,19 @@ class NotesListWidget(QWidget):
             self.note_edit_requested.emit(item.data(Qt.ItemDataRole.UserRole))
 
     def _on_new_note(self) -> None:
+        self.create_note()
+
+    def create_note(self, project_id: int | None = None) -> None:
+        """Demande l'éditeur puis crée la note (dans `project_id`, sinon le premier projet)."""
         projects = self._project_repo.list_all()
         if not projects:
             return
         fmt = NoteFormatDialog.ask(self)
         if fmt is None:
             return
-        note = self._note_repo.create(project_id=projects[0].id, title="New Note", format=fmt)
+        if project_id is None:
+            project_id = projects[0].id
+        note = self._note_repo.create(project_id=project_id, title="New Note", format=fmt)
         self.load()
         self.note_edit_requested.emit(note.id)
 

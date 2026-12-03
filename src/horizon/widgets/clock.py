@@ -235,8 +235,9 @@ class SysClockWidget(QFrame):
 
 class RightPanelWidget(QWidget):
     create_note_requested = Signal(object)
+    task_open_requested = Signal(int)
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, schedule_repo=None, parent=None) -> None:
         super().__init__(parent)
         self.setMinimumWidth(214)
         layout = QVBoxLayout(self)
@@ -245,6 +246,11 @@ class RightPanelWidget(QWidget):
 
         clock = SysClockWidget()
         layout.addWidget(clock, 0, Qt.AlignmentFlag.AlignHCenter)
-        self._meetings = MeetingsWidget()
+        self._meetings = MeetingsWidget(schedule_repo, self)
         self._meetings.create_note_requested.connect(self.create_note_requested)
+        self._meetings.task_open_requested.connect(self.task_open_requested)
         layout.addWidget(self._meetings, stretch=1)
+
+    def refresh_tasks(self) -> None:
+        """Une tâche a pu changer (titre, archivage) : la timeline se relit."""
+        self._meetings.refresh_tasks()

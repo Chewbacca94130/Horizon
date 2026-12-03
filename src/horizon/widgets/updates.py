@@ -17,15 +17,20 @@ from horizon.version import current_version
 
 
 class UpdateCheckWorker(QThread):
-    update_available = Signal(object)  # ReleaseInfo
+    update_available = Signal(object)  # ReleaseInfo, seulement si plus récente
+    checked = Signal(object)           # ReleaseInfo | None : dernière release publiée
+    check_failed = Signal(str)
 
     def run(self) -> None:
         try:
             release = updater.fetch_latest_release()
         except Exception as exc:
-            # Hors ligne, quota de l'API atteint… : rien à signaler à l'utilisateur.
+            # Hors ligne, quota de l'API atteint… : au démarrage, rien à signaler ;
+            # le dialogue Version affiche check_failed.
             updater.log(f"Vérification des mises à jour impossible : {exc}")
+            self.check_failed.emit(str(exc))
             return
+        self.checked.emit(release)
         if release is not None and updater.is_newer(release.version, current_version()):
             self.update_available.emit(release)
 

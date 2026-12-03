@@ -7,6 +7,12 @@ _PREFS_PATH = Path.home() / ".horizon" / "preferences.json"
 # Ancien emplacement, dans le package : seulement relu, tant que le nouveau n'existe pas.
 _LEGACY_PREFS_PATH = Path(__file__).parent / "preferences.json"
 
+PROJECT_BAR_POSITIONS = ("left", "top", "bottom")
+THEME_MODES = ("light", "dark", "auto")
+UI_FONT_SIZE_DEFAULT = 9
+UI_FONT_SIZE_MIN = 7
+UI_FONT_SIZE_MAX = 16
+
 
 class Preferences:
     def __init__(self) -> None:
@@ -135,3 +141,77 @@ class Preferences:
     @pin_hotkey.setter
     def pin_hotkey(self, value: dict) -> None:
         self._data["pin_hotkey"] = value
+
+    # ── Disposition de la fenêtre principale ──────────────────────────────────
+
+    @property
+    def project_bar_position(self) -> str:
+        """`left`, `top` ou `bottom` ; conservée quand la barre est masquée."""
+        value = self._data.get("layout", {}).get("project_bar", "left")
+        return value if value in PROJECT_BAR_POSITIONS else "left"
+
+    @project_bar_position.setter
+    def project_bar_position(self, value: str) -> None:
+        if value in PROJECT_BAR_POSITIONS:
+            self._data.setdefault("layout", {})["project_bar"] = value
+
+    @property
+    def show_projects(self) -> bool:
+        return self._data.get("layout", {}).get("show_projects", True)
+
+    @show_projects.setter
+    def show_projects(self, value: bool) -> None:
+        self._data.setdefault("layout", {})["show_projects"] = bool(value)
+
+    @property
+    def show_calendar(self) -> bool:
+        return self._data.get("layout", {}).get("show_calendar", True)
+
+    @show_calendar.setter
+    def show_calendar(self, value: bool) -> None:
+        self._data.setdefault("layout", {})["show_calendar"] = bool(value)
+
+    @property
+    def show_workspace(self) -> bool:
+        """Zone centrale : board des tâches, notes et autres vues."""
+        return self._data.get("layout", {}).get("show_workspace", True)
+
+    @show_workspace.setter
+    def show_workspace(self, value: bool) -> None:
+        self._data.setdefault("layout", {})["show_workspace"] = bool(value)
+
+    def get_layout_sizes(self, position: str) -> dict:
+        """Tailles des séparateurs mémorisées pour une position de la barre de projets :
+        `{"h": [...], "v": [...]}`. La position `left` reprend l'ancien `splitter_sizes`."""
+        sizes = dict(self._data.get("layout", {}).get("sizes", {}).get(position, {}))
+        if position == "left" and "h" not in sizes and self.splitter_sizes:
+            sizes["h"] = self.splitter_sizes
+        return sizes
+
+    def set_layout_sizes(self, position: str, h: list[int], v: list[int]) -> None:
+        layout = self._data.setdefault("layout", {})
+        layout.setdefault("sizes", {})[position] = {"h": list(h), "v": list(v)}
+
+    # ── Apparence ─────────────────────────────────────────────────────────────
+
+    @property
+    def theme_mode(self) -> str:
+        """`light`, `dark` ou `auto` (suit le réglage d'applications de Windows)."""
+        value = self._data.get("appearance", {}).get("theme", "light")
+        return value if value in THEME_MODES else "light"
+
+    @theme_mode.setter
+    def theme_mode(self, value: str) -> None:
+        if value in THEME_MODES:
+            self._data.setdefault("appearance", {})["theme"] = value
+
+    @property
+    def ui_font_size(self) -> int:
+        """Taille (points) de la police de l'interface, hors éditeurs de notes."""
+        value = self._data.get("appearance", {}).get("ui_font_size", UI_FONT_SIZE_DEFAULT)
+        return max(UI_FONT_SIZE_MIN, min(UI_FONT_SIZE_MAX, int(value)))
+
+    @ui_font_size.setter
+    def ui_font_size(self, value: int) -> None:
+        value = max(UI_FONT_SIZE_MIN, min(UI_FONT_SIZE_MAX, int(value)))
+        self._data.setdefault("appearance", {})["ui_font_size"] = value
