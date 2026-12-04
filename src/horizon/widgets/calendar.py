@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace as _dc_replace
 from datetime import date as _date, datetime as _datetime, timedelta as _timedelta
 
 from PySide6.QtCore import QByteArray, QMimeData, QPoint, Qt, Signal, QThread, QTimer, QTime
@@ -8,6 +8,7 @@ from PySide6.QtCore import QRect, QRectF
 
 from horizon import theme as _theme
 from horizon.task import TASK_MIME
+from horizon.outlook_sync import OutlookOp, OutlookSyncThread
 from horizon.task_schedule import DEFAULT_SCHEDULE_MINUTES, TaskSchedule, TaskScheduleRepository
 
 # Pas d'aimantation, en minutes, d'une tâche déposée ou redimensionnée sur la timeline.
@@ -46,6 +47,7 @@ class CalendarMeeting:
     subject: str
     required_attendees: list[str] = field(default_factory=list)
     optional_attendees: list[str] = field(default_factory=list)
+    entry_id: str = ""  # EntryID Outlook : écarte les rendez-vous créés pour une tâche
 
 
 class OutlookFetchWorker(QThread):
@@ -88,6 +90,7 @@ class OutlookFetchWorker(QThread):
                         subject=appt.Subject or "(No title)",
                         required_attendees=_parse_attendees(appt.RequiredAttendees),
                         optional_attendees=_parse_attendees(appt.OptionalAttendees),
+                        entry_id=appt.EntryID or "",
                     ))
                 except Exception:
                     continue
@@ -107,6 +110,7 @@ class CalendarTimelineWidget(QWidget):
     task_unschedule_requested = Signal(int)
     task_open_requested = Signal(int)
     task_duration_changed = Signal(int, int)  # (task_id, minutes)
+    task_private_toggled = Signal(int, bool)  # (task_id, rendez-vous Outlook privé)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -119,6 +123,7 @@ class CalendarTimelineWidget(QWidget):
         self._press_task: TaskSchedule | None = None
         self._press_pos = QPoint()
         self._resize_task: TaskSchedule | None = None  # tâche dont on tire le bord bas
+        self._outlook_enabled = False  # menu « Entrée Outlook privée »
         self.setAcceptDrops(True)
         self.setMouseTracking(True)  # curseur de redimensionnement au survol du bord bas
         self.setFixedHeight((self.END_HOUR - self.START_HOUR) * self.HOUR_HEIGHT)
@@ -315,7 +320,11 @@ class CalendarTimelineWidget(QWidget):
 
         available_w = event_right - event_left
         self._layout_cache = []
-        for meeting, col, total_cols in self._compute_columns(self._meetings + self._tasks):
+        # Un rendez-vous Outlook créé pour une tâche planifiée n'est dessiné qu'une fois,
+        # sous sa forme de tâche.
+        task_entries = {t.outlook_entry_id for t in self._tasks if t.outlook_entry_id}
+        meetings = [m for m in self._meetings if not (m.entry_id and m.entry_id in task_entries)]
+        for meeting, col, total_cols in self._compute_columns(meetings + self._tasks):
             start_frac = meeting.start.hour + meeting.start.minute / 60.0
             end_frac = meeting.end.hour + meeting.end.minute / 60.0
             y_top = max(0.0, (start_frac - self.START_HOUR) * self.HOUR_HEIGHT)
@@ -395,7 +404,7 @@ class CalendarTimelineWidget(QWidget):
             handle = self._resize_handle_at(pos)
             if handle is not None:
                 # Tirer le bord bas change la durée (copie locale, enregistrée au relâché).
-                self._resize_task = TaskSchedule(handle.task_id, handle.start, handle.minutes, handle.title)
+                self._resize_task = _dc_replace(handle)
                 self._tasks = [self._resize_task if t.task_id == handle.task_id else t for t in self._tasks]
                 return
             # Une tâche planifiée se déplace en la glissant ailleurs sur la timeline.
@@ -418,6 +427,14 @@ class CalendarTimelineWidget(QWidget):
                             action.triggered.connect(
                                 lambda checked=False, tid=meeting.task_id, m=minutes:
                                     self.task_duration_changed.emit(tid, m)
+                            )
+                        if self._outlook_enabled:
+                            private_action = menu.addAction("Entrée Outlook privée")
+                            private_action.setCheckable(True)
+                            private_action.setChecked(meeting.outlook_private)
+                            private_action.triggered.connect(
+                                lambda checked=False, tid=meeting.task_id:
+                                    self.task_private_toggled.emit(tid, checked)
                             )
                         remove_action = menu.addAction("Retirer du calendrier")
                         remove_action.triggered.connect(
@@ -493,10 +510,22 @@ class MeetingsWidget(QWidget):
 
     create_note_requested = Signal(object)
     task_open_requested = Signal(int)
+    outlook_sync_failed = Signal(str)
 
-    def __init__(self, schedule_repo: TaskScheduleRepository | None = None, parent=None) -> None:
+    def __init__(
+        self,
+        schedule_repo: TaskScheduleRepository | None = None,
+        prefs=None,
+        outlook_sync: OutlookSyncThread | None = None,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
         self._schedule_repo = schedule_repo
+        self._prefs = prefs
+        self._outlook_sync = outlook_sync
+        if outlook_sync is not None:
+            outlook_sync.entry_saved.connect(self._on_outlook_entry_saved)
+            outlook_sync.failed.connect(self.outlook_sync_failed)
         self._worker: OutlookFetchWorker | None = None
         self._pending_refresh = False
         self._day = _date.today()
@@ -542,6 +571,8 @@ class MeetingsWidget(QWidget):
         self._timeline.task_unschedule_requested.connect(self._on_task_unschedule)
         self._timeline.task_open_requested.connect(self.task_open_requested)
         self._timeline.task_duration_changed.connect(self._on_task_duration_changed)
+        self._timeline.task_private_toggled.connect(self._on_task_private_toggled)
+        self._timeline._outlook_enabled = outlook_sync is not None and OutlookSyncThread.available()
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -580,20 +611,76 @@ class MeetingsWidget(QWidget):
         if self._schedule_repo is None:
             return
         existing = self._schedule_repo.get(task_id)
-        minutes = existing.minutes if existing is not None else DEFAULT_SCHEDULE_MINUTES
-        self._schedule_repo.schedule(task_id, start, minutes)
+        if existing is None:
+            # Nouvelle planification : le mode choisi dans les Paramètres décide si un
+            # rendez-vous Outlook est créé, et s'il est privé.
+            self._schedule_repo.schedule(
+                task_id, start, DEFAULT_SCHEDULE_MINUTES,
+                outlook_private=self._outlook_mode() == "private",
+            )
+            if self._outlook_mode() != "off":
+                self._sync_to_outlook(task_id)
+        else:
+            self._schedule_repo.schedule(task_id, start, existing.minutes)
+            self._sync_to_outlook(task_id, only_if_linked=True)
         self.refresh_tasks()
 
     def _on_task_duration_changed(self, task_id: int, minutes: int) -> None:
         if self._schedule_repo is None:
             return
         self._schedule_repo.set_duration(task_id, minutes)
+        self._sync_to_outlook(task_id, only_if_linked=True)
+        self.refresh_tasks()
+
+    def _on_task_private_toggled(self, task_id: int, private: bool) -> None:
+        if self._schedule_repo is None:
+            return
+        self._schedule_repo.set_outlook_private(task_id, private)
+        # Crée le rendez-vous s'il n'existait pas (synchronisation désactivée au départ).
+        self._sync_to_outlook(task_id)
         self.refresh_tasks()
 
     def _on_task_unschedule(self, task_id: int) -> None:
         if self._schedule_repo is None:
             return
+        existing = self._schedule_repo.get(task_id)
         self._schedule_repo.unschedule(task_id)
+        if existing is not None and self._outlook_sync is not None:
+            # Même sans EntryID en base : une création encore dans la file sera retrouvée
+            # par le thread (il garde les EntryID qu'il a créés).
+            self._outlook_sync.submit(OutlookOp("delete", task_id, entry_id=existing.outlook_entry_id))
+        self.refresh_tasks()
+
+    # ── Outlook ─────────────────────────────────────────────────────────────
+
+    def _outlook_mode(self) -> str:
+        if self._outlook_sync is None or not OutlookSyncThread.available() or self._prefs is None:
+            return "off"
+        return self._prefs.outlook_sync
+
+    def _sync_to_outlook(self, task_id: int, only_if_linked: bool = False) -> None:
+        """Reporte le créneau d'une tâche dans Outlook. `only_if_linked` : seulement si
+        un rendez-vous existe déjà (déplacement, durée) ; la création suit les Paramètres."""
+        if self._outlook_sync is None or not OutlookSyncThread.available():
+            return
+        schedule = self._schedule_repo.get(task_id)
+        if schedule is None:
+            return
+        if only_if_linked and not schedule.outlook_entry_id and self._outlook_mode() == "off":
+            return
+        self._outlook_sync.submit(OutlookOp(
+            "upsert", task_id,
+            entry_id=schedule.outlook_entry_id,
+            subject=schedule.title,
+            start=schedule.start,
+            minutes=schedule.minutes,
+            private=schedule.outlook_private,
+        ))
+
+    def _on_outlook_entry_saved(self, task_id: int, entry_id: str) -> None:
+        if self._schedule_repo is None or self._schedule_repo.get(task_id) is None:
+            return  # retirée du calendrier entre-temps : la suppression suit dans la file
+        self._schedule_repo.set_outlook_entry(task_id, entry_id)
         self.refresh_tasks()
 
     def refresh(self) -> None:

@@ -2,10 +2,11 @@ import os
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, Signal, QTimer
-from PySide6.QtGui import QColor, QCursor, QFont, QTextCursor
+from PySide6.QtCore import QMimeData, QObject, Qt, Signal, QTimer
+from PySide6.QtGui import QColor, QCursor, QDrag, QFont, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -52,6 +53,7 @@ from horizon.dialogs import ConfirmDialog, NoteFormatDialog, TaskDetailDialog
 from horizon.folder import FolderRepository
 from horizon.image import ImageRepository
 from horizon.note import Note, NoteFormat, NoteRepository, NoteVersion, NoteVersionRepository
+from horizon.note_export import fill_note_mime, note_to_markdown
 from horizon.note_task import NoteTaskRepository, build_task_render_map, sync_note_tasks
 from horizon.project import ProjectRepository
 from horizon.task import SubtaskRepository, TaskRepository
@@ -66,6 +68,31 @@ from horizon.widgets.markdown import (
     MarkdownBridge,
 )
 from horizon.widgets.webeditor import WebHtmlEditor, WebMarkdownEditor
+
+
+class _NotesTable(QTableWidget):
+    """Table des notes dont une ligne se glisse vers une autre application : prompt,
+    OneNote, Outlook… reçoivent le Markdown de la note (Maj : un fichier .md)."""
+
+    def __init__(self, note_repo: NoteRepository, parent=None) -> None:
+        super().__init__(parent)
+        self._note_repo = note_repo
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+
+    def startDrag(self, supported_actions) -> None:
+        item = self.item(self.currentRow(), 0)
+        if item is None:
+            return
+        note = self._note_repo.get(item.data(Qt.ItemDataRole.UserRole))
+        if note is None:
+            return
+        mime = QMimeData()
+        as_file = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
+        fill_note_mime(mime, note, as_file=as_file)
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.exec(Qt.DropAction.CopyAction, Qt.DropAction.CopyAction)
 
 
 class NotesListWidget(QWidget):
@@ -97,7 +124,7 @@ class NotesListWidget(QWidget):
         header_layout.addWidget(self._show_archived_cb)
         header_layout.addWidget(new_btn)
 
-        self._table = QTableWidget()
+        self._table = _NotesTable(note_repo)
         self._table.setColumnCount(3)
         self._table.setHorizontalHeaderLabels(["Title", "Date", "Project"])
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -164,11 +191,17 @@ class NotesListWidget(QWidget):
         menu = QMenu(self)
         open_action = menu.addAction("Ouvrir")
         window_action = menu.addAction("Ouvrir dans une fenêtre")
+        menu.addSeparator()
+        copy_action = menu.addAction("Copier en Markdown")
         action = menu.exec(self._table.viewport().mapToGlobal(pos))
         if action == open_action:
             self.note_edit_requested.emit(note_id)
         elif action == window_action:
             self.note_open_in_window_requested.emit(note_id)
+        elif action == copy_action:
+            note = self._note_repo.get(note_id)
+            if note is not None:
+                QApplication.clipboard().setText(note_to_markdown(note))
 
 
 def _attachment_id_from_url(url: str) -> int | None:

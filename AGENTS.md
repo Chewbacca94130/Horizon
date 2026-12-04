@@ -94,6 +94,8 @@ Detailed workflows: [docs/agent-workflows.md](docs/agent-workflows.md)
 | [src/horizon/preferences.py](src/horizon/preferences.py) | Preferences properties and explicit persistence |
 | [src/horizon/task_schedule.py](src/horizon/task_schedule.py) | `TaskSchedule` + `TaskScheduleRepository`: a task dropped on the calendar timeline (`task_schedules`, one slot per task) |
 | [src/horizon/restart.py](src/horizon/restart.py) | `schedule_relaunch`: detached PowerShell that restarts Horizon once this process exits (theme change) |
+| [src/horizon/outlook_sync.py](src/horizon/outlook_sync.py) | `OutlookSyncThread`: single COM thread that creates / moves / deletes the Outlook appointment of a scheduled task (`task_schedules.outlook_entry_id`) |
+| [src/horizon/note_export.py](src/horizon/note_export.py) | `note_to_markdown` (HTML notes via QTextDocument) and `fill_note_mime` for dragging a note into another app |
 | [src/horizon/shortcuts.py](src/horizon/shortcuts.py) | Main-window keyboard shortcuts (single source for `MainWindow` and the help dialog) |
 | [src/horizon/widgets/settings.py](src/horizon/widgets/settings.py) | `SettingsDialog` (windows, project bar position, theme, text size), `VersionDialog`, `ShortcutsDialog`; opened from the ☰ title-bar menu |
 | [src/horizon/version.py](src/horizon/version.py) | Running version: `VERSION` baked in by CI, else `pyproject.toml` |

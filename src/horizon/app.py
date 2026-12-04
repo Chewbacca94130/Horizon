@@ -19,6 +19,7 @@ from horizon.note import NoteFormat, NoteRepository, NoteVersionRepository
 from horizon.note_task import NoteTaskRepository
 from horizon.preferences import UI_FONT_SIZE_DEFAULT, Preferences
 from horizon.project import ProjectRepository
+from horizon.outlook_sync import OutlookSyncThread
 from horizon.restart import schedule_relaunch
 from horizon.search import SearchRepository
 from horizon.shortcuts import SHORTCUTS, SHORTCUTS_BY_ID
@@ -212,7 +213,10 @@ class MainWindow(QMainWindow):
 
         self._h_splitter.addWidget(self._right_stack)
 
-        self._right_panel = RightPanelWidget(self._schedule_repo)
+        # Rendez-vous Outlook des tâches planifiées : un seul thread COM pour l'application.
+        self._outlook_sync = OutlookSyncThread(self)
+        self._right_panel = RightPanelWidget(self._schedule_repo, self._prefs, self._outlook_sync)
+        self._right_panel.outlook_sync_failed.connect(self._on_outlook_sync_failed)
         self._h_splitter.addWidget(self._right_panel)
 
         self._command_bar = CommandBar()
@@ -582,6 +586,10 @@ class MainWindow(QMainWindow):
         self._home_widget.create_task(self._current_project.id if in_project else None)
         if in_project:
             self._project_detail.load_project(self._current_project)
+
+    def _on_outlook_sync_failed(self, message: str) -> None:
+        # Notification discrète : la tâche reste planifiée dans Horizon.
+        self._outlook_toast = ToastNotification(f"Outlook : {message[:120]}")
 
     # ── Mises à jour ─────────────────────────────────────────────────────────
 
@@ -1009,6 +1017,7 @@ class MainWindow(QMainWindow):
         for detail in (self._note_detail, self._deliverable_detail, self._template_detail, self._diagram_editor):
             detail.flush_and_save()
         self._task_filter_model.flush_and_save()
+        self._outlook_sync.stop()  # termine les rendez-vous Outlook en attente
         ctypes.windll.user32.UnregisterHotKey(int(self.winId()), _PIN_HOTKEY_ID)
         for hwnd in list(self._pin_borders):
             self._close_pin_border(hwnd)

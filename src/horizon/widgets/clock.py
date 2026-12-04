@@ -236,8 +236,9 @@ class SysClockWidget(QFrame):
 class RightPanelWidget(QWidget):
     create_note_requested = Signal(object)
     task_open_requested = Signal(int)
+    outlook_sync_failed = Signal(str)
 
-    def __init__(self, schedule_repo=None, parent=None) -> None:
+    def __init__(self, schedule_repo=None, prefs=None, outlook_sync=None, parent=None) -> None:
         super().__init__(parent)
         self.setMinimumWidth(214)
         layout = QVBoxLayout(self)
@@ -246,7 +247,8 @@ class RightPanelWidget(QWidget):
 
         clock = SysClockWidget()
         layout.addWidget(clock, 0, Qt.AlignmentFlag.AlignHCenter)
-        self._meetings = MeetingsWidget(schedule_repo, self)
+        self._meetings = MeetingsWidget(schedule_repo, prefs, outlook_sync, self)
+        self._meetings.outlook_sync_failed.connect(self.outlook_sync_failed)
         self._meetings.create_note_requested.connect(self.create_note_requested)
         self._meetings.task_open_requested.connect(self.task_open_requested)
         layout.addWidget(self._meetings, stretch=1)

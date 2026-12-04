@@ -34,6 +34,12 @@ PROJECT_BAR_LABELS = (
     ("bottom", "En bas"),
 )
 
+OUTLOOK_SYNC_LABELS = (
+    ("normal", "Entrée avec le nom de la tâche"),
+    ("private", "Entrée privée (objet masqué si partagé)"),
+    ("off", "Ne rien créer dans Outlook"),
+)
+
 THEME_LABELS = (
     ("light", "Clair"),
     ("dark", "Sombre"),
@@ -61,7 +67,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self._prefs = prefs
         self.setWindowTitle("Paramètres")
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(560)
 
         # ── Fenêtres ─────────────────────────────────────────────────────────
         windows_box = QGroupBox("Fenêtres affichées")
@@ -112,6 +118,22 @@ class SettingsDialog(QDialog):
         font_row.addStretch()
         look_form.addRow("Taille du texte", font_row)
 
+        # ── Outlook ──────────────────────────────────────────────────────────
+        outlook_box = QGroupBox("Calendrier Outlook")
+        outlook_form = QVBoxLayout(outlook_box)
+        self._outlook_sync = QComboBox()
+        for value, label in OUTLOOK_SYNC_LABELS:
+            self._outlook_sync.addItem(label, userData=value)
+        outlook_form.addWidget(QLabel("Pour chaque tâche glissée sur le calendrier :"))
+        outlook_form.addWidget(self._outlook_sync)
+        outlook_hint = QLabel(
+            "Le rendez-vous Outlook suit la tâche : déplacement, durée, retrait. "
+            "Clic droit sur une tâche > « Entrée Outlook privée » pour la changer seule."
+        )
+        outlook_hint.setWordWrap(True)
+        outlook_hint.setStyleSheet("color: gray; font-size: 11px;")
+        outlook_form.addWidget(outlook_hint)
+
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.button(QDialogButtonBox.StandardButton.Close).setText("Fermer")
         buttons.rejected.connect(self.reject)
@@ -123,8 +145,10 @@ class SettingsDialog(QDialog):
         content_layout.addWidget(windows_box)
         content_layout.addWidget(layout_box)
         content_layout.addWidget(look_box)
+        content_layout.addWidget(outlook_box)
         content_layout.addWidget(buttons)
         _frame(self, "Paramètres", content)
+        self.adjustSize()
 
         self.reload()
         for cb in (self._show_projects, self._show_calendar, self._show_workspace):
@@ -132,11 +156,12 @@ class SettingsDialog(QDialog):
         self._bar_position.currentIndexChanged.connect(self._on_changed)
         self._theme.currentIndexChanged.connect(self._on_changed)
         self._font_size.valueChanged.connect(self._on_changed)
+        self._outlook_sync.currentIndexChanged.connect(self._on_changed)
 
     def reload(self) -> None:
         """Relit les préférences (elles ont pu changer par le menu ou un raccourci)."""
         widgets = (self._show_projects, self._show_calendar, self._show_workspace,
-                   self._bar_position, self._theme, self._font_size)
+                   self._bar_position, self._theme, self._font_size, self._outlook_sync)
         for w in widgets:
             w.blockSignals(True)
         p = self._prefs
@@ -146,6 +171,7 @@ class SettingsDialog(QDialog):
         self._bar_position.setCurrentIndex(max(0, self._bar_position.findData(p.project_bar_position)))
         self._theme.setCurrentIndex(max(0, self._theme.findData(p.theme_mode)))
         self._font_size.setValue(p.ui_font_size)
+        self._outlook_sync.setCurrentIndex(max(0, self._outlook_sync.findData(p.outlook_sync)))
         self._bar_position.setEnabled(p.show_projects)
         for w in widgets:
             w.blockSignals(False)
@@ -172,6 +198,7 @@ class SettingsDialog(QDialog):
         p.project_bar_position = self._bar_position.currentData()
         p.theme_mode = self._theme.currentData()
         p.ui_font_size = self._font_size.value()
+        p.outlook_sync = self._outlook_sync.currentData()
         self._bar_position.setEnabled(p.show_projects)
         self.settings_changed.emit()
 

@@ -16,6 +16,12 @@ Manage notes, tasks, projects, deliverables, and calendar — all in one place, 
 - **Calendar** — Outlook calendar integration (reads meetings via `win32com`), with day-by-day navigation;
   drag a task from a board onto the timeline to schedule it (30 min slot, snapped to the quarter hour);
   drag its bottom edge or use right-click > Durée to change its duration
+- **Outlook sync** — a task scheduled on the calendar also creates an Outlook appointment (task title,
+  or marked private so people you share your calendar with don't see the subject), kept in step when the
+  task is moved, resized or removed; choice in Settings, or per task with right-click
+- **Drag a note out** — drag a note from the Notes list or a project's tree into any other application
+  (AI prompt, OneNote, Outlook / Copilot…) to drop its Markdown; hold Shift to drop a `.md` file instead;
+  right-click > « Copier en Markdown » does the same through the clipboard
 - **Layout** — Project bar on the left, top or bottom, or hidden; projects, calendar and notes/tasks
   windows can each be shown or hidden; resizable panels, sizes remembered per bar position
 - **Main menu (☰)** — Settings (windows, layout, theme, text size), keyboard shortcuts help, and

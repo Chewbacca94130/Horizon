@@ -60,6 +60,7 @@ from horizon.dialogs import AlertDialog, ConfirmDialog, NewFolderDialog, NewProj
 from horizon.document import URL_SCHEMES, DocumentRepository, extract_document_link
 from horizon.folder import Folder, FolderRepository
 from horizon.note import NoteRepository
+from horizon.note_export import fill_note_mime, note_to_markdown
 from horizon.project import ProjectRepository
 from horizon.task import TASK_MIME, TASK_STATE_GLYPHS, SubtaskRepository, TaskBucket, TaskPriority, TaskRepository, TaskState
 from horizon.widgets.deliverables import ProjectDeliverablesPanel
@@ -1471,6 +1472,7 @@ class _FolderTree(QTreeWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self._note_repo: NoteRepository | None = None
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         # DragDrop (et non InternalMove) : en InternalMove, QAbstractItemView
@@ -1482,13 +1484,32 @@ class _FolderTree(QTreeWidget):
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setDropIndicatorShown(True)
 
+    def set_note_repo(self, note_repo: NoteRepository) -> None:
+        """Permet de joindre le contenu d'une note glissée vers une autre application."""
+        self._note_repo = note_repo
+
     def startDrag(self, supported_actions) -> None:
         item = self.currentItem()
         if item is None or item.data(0, _NOTE_NODE_TYPE_ROLE) not in (
             _NOTE_NODE_TYPE_FOLDER, _NOTE_NODE_TYPE_NOTE, _NOTE_NODE_TYPE_DOCUMENT
         ):
             return
-        super().startDrag(supported_actions)
+        note = None
+        if item.data(0, _NOTE_NODE_TYPE_ROLE) == _NOTE_NODE_TYPE_NOTE and self._note_repo is not None:
+            note = self._note_repo.get(item.data(0, _NOTE_NODE_DATA_ROLE))
+        if note is None:
+            super().startDrag(supported_actions)
+            return
+        # Note : même drag que la vue (déplacement interne dans un dossier), enrichi du
+        # Markdown pour un dépôt dans une autre application. Drag construit ici et non
+        # par QAbstractItemView, qui retirerait l'item de l'arbre si la cible extérieure
+        # répondait « déplacement ».
+        mime = self.model().mimeData(self.selectedIndexes() or [self.currentIndex()])
+        as_file = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
+        fill_note_mime(mime, note, as_file=as_file)
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.exec(Qt.DropAction.CopyAction | Qt.DropAction.MoveAction, Qt.DropAction.MoveAction)
 
     # ── Dépôts externes ───────────────────────────────────────────────────
     def dragEnterEvent(self, event) -> None:
@@ -1880,6 +1901,7 @@ class ProjectDetailWidget(QWidget):
         notes_content_layout.addLayout(notes_header)
 
         self._note_tree = _FolderTree()
+        self._note_tree.set_note_repo(note_repo)
         self._note_tree.setColumnCount(1)
         self._note_tree.setHeaderHidden(True)
         self._note_tree.setFrameShape(QFrame.Shape.NoFrame)
@@ -2293,6 +2315,15 @@ class ProjectDetailWidget(QWidget):
             return
         if item.data(0, _NOTE_NODE_TYPE_ROLE) == _NOTE_NODE_TYPE_DOCUMENT:
             self._show_document_context_menu(item, pos)
+            return
+        if item.data(0, _NOTE_NODE_TYPE_ROLE) == _NOTE_NODE_TYPE_NOTE:
+            menu = QMenu(self)
+            copy_action = menu.addAction("Copier en Markdown")
+            chosen = menu.exec(self._note_tree.viewport().mapToGlobal(pos))
+            if chosen is copy_action:
+                note = self._note_repo.get(item.data(0, _NOTE_NODE_DATA_ROLE))
+                if note is not None:
+                    QApplication.clipboard().setText(note_to_markdown(note))
             return
         if item.data(0, _NOTE_NODE_TYPE_ROLE) != _NOTE_NODE_TYPE_FOLDER:
             return

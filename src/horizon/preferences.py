@@ -215,3 +215,17 @@ class Preferences:
     def ui_font_size(self, value: int) -> None:
         value = max(UI_FONT_SIZE_MIN, min(UI_FONT_SIZE_MAX, int(value)))
         self._data.setdefault("appearance", {})["ui_font_size"] = value
+
+    # ── Outlook ───────────────────────────────────────────────────────────────
+
+    @property
+    def outlook_sync(self) -> str:
+        """Rendez-vous Outlook créé pour une tâche planifiée : `off`, `normal` (titre de
+        la tâche) ou `private` (marqué privé : objet masqué dans les calendriers partagés)."""
+        value = self._data.get("outlook", {}).get("sync", "normal")
+        return value if value in ("off", "normal", "private") else "normal"
+
+    @outlook_sync.setter
+    def outlook_sync(self, value: str) -> None:
+        if value in ("off", "normal", "private"):
+            self._data.setdefault("outlook", {})["sync"] = value

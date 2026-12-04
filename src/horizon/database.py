@@ -150,7 +150,9 @@ CREATE TABLE IF NOT EXISTS attachments (
 CREATE TABLE IF NOT EXISTS task_schedules (
     task_id  INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
     start    TEXT    NOT NULL,
-    minutes  INTEGER NOT NULL DEFAULT 30
+    minutes  INTEGER NOT NULL DEFAULT 30,
+    outlook_entry_id TEXT,
+    outlook_private  INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -188,6 +190,8 @@ _MIGRATIONS = [
     "CREATE TABLE IF NOT EXISTS attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL, name TEXT NOT NULL, mime_type TEXT NOT NULL DEFAULT 'application/octet-stream', size INTEGER NOT NULL DEFAULT 0, data BLOB NOT NULL, created_at TEXT NOT NULL)",
     "ALTER TABLE diagrams ADD COLUMN kind TEXT NOT NULL DEFAULT 'drawio' CHECK(kind IN ('drawio','mindelixir'))",
     "CREATE TABLE IF NOT EXISTS task_schedules (task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, start TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 30)",
+    "ALTER TABLE task_schedules ADD COLUMN outlook_entry_id TEXT",
+    "ALTER TABLE task_schedules ADD COLUMN outlook_private INTEGER NOT NULL DEFAULT 0",
 ]
 
 
